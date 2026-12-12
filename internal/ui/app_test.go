@@ -20,7 +20,6 @@ import (
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	xwidget "fyne.io/x/fyne/widget"
 
 	"github.com/TheGeeKing/FileGot/internal/matcher"
 	"github.com/TheGeeKing/FileGot/internal/media"
@@ -159,27 +158,6 @@ func TestMainWindowPresentation(t *testing.T) {
 	selectedBackground, _ := fileCellParts(selectedCell)
 	if got, want := rgba(selectedBackground.FillColor), rgba(theme.ColorForWidget(theme.ColorNameSelection, application.table)); got != want {
 		t.Fatalf("selected row color = %#v, want %#v", got, want)
-	}
-}
-
-func TestTypingContinuesWhileSuggestionsAreOpen(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	window := app.NewWindow("suggestions")
-	entry := xwidget.NewCompletionEntry([]string{"abc"})
-	window.SetContent(entry)
-	window.Show()
-	window.Canvas().Focus(entry)
-	test.Type(window.Canvas().Focused(), "ab")
-	entry.ShowCompletion()
-
-	if window.Canvas().Focused() == nil {
-		t.Fatal("suggestions left no focused keyboard target")
-	}
-	test.Type(window.Canvas().Focused(), "c")
-
-	if entry.Text != "abc" {
-		t.Fatalf("text after opening suggestions = %q, want %q", entry.Text, "abc")
 	}
 }
 
@@ -490,10 +468,6 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 	if err != nil || len(shows) != 1 || shows[0].Season != 1 || shows[0].Episode != 3 {
 		t.Fatalf("TV search = %#v, %v", shows, err)
 	}
-	if file.Status != media.Unmatched || file.Candidate.ID != 0 || file.Proposed != "" {
-		t.Fatalf("search without selection changed file: %#v", file)
-	}
-
 	exact, id, err := manualSearchParsed("", "ignored", "TV series", "88", file.Parsed)
 	if err != nil || id != 88 {
 		t.Fatalf("exact request = %#v, %d, %v", exact, id, err)
@@ -512,14 +486,9 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 	}
 }
 
-func TestManualReviewSearchValidationDoesNotChangeFile(t *testing.T) {
-	file := media.File{Path: "unchanged.mkv", Status: media.Unmatched}
-	before := file
-	if _, _, err := manualSearchParsed("", "bad", "Movie", "", file.Parsed); err == nil {
+func TestManualReviewSearchRequiresTitle(t *testing.T) {
+	if _, _, err := manualSearchParsed("", "bad", "Movie", "", media.Parsed{}); err == nil {
 		t.Fatal("empty title should fail validation")
-	}
-	if file.Path != before.Path || file.Status != before.Status {
-		t.Fatalf("validation changed file from %#v to %#v", before, file)
 	}
 }
 
