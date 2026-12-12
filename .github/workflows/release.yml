@@ -230,6 +230,17 @@ jobs:
           pattern: FileGot-*
           merge-multiple: true
 
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The app only installs an update whose checksum this signature covers.
+      - name: Sign checksums
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: go run ./internal/update/signtool sign -dir artifacts
+
       - name: Attach artifacts to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -241,5 +252,8 @@ jobs:
             find artifacts -print >&2 || true
             exit 1
           fi
+          sums=(artifacts/SHA256SUMS*)
           # release-please already created the GitHub Release (with notes).
+          # Checksums go first: the app offers a zip as soon as it appears.
+          gh release upload "${tag}" "${sums[@]}" --clobber
           gh release upload "${tag}" "${files[@]}" --clobber
