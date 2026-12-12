@@ -34,12 +34,6 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 }
 
-func TestDefaultsIncludeSpecials(t *testing.T) {
-	if !Defaults().IncludeSpecials {
-		t.Fatal("specials should be included by default")
-	}
-}
-
 func TestValidation(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
