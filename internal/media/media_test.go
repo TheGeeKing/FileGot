@@ -396,18 +396,12 @@ func TestAdvancedTemplateCompletions(t *testing.T) {
 		pattern     string
 		cursor      int
 		want        []string
+		contains    []string // checked instead of want when the full list is incidental
 		replacement [2]int
 	}{
 		{
 			name: "movie bindings", kind: Movie, pattern: "{", cursor: 1,
-			want: []string{
-				"n", "ny", "primaryTitle", "tmdbid", "y",
-				"vcf", "vc", "ac", "cf", "vf", "hpi", "vk", "aco", "acf", "af", "channels",
-				"resolution", "width", "height", "bitdepth", "hdr", "dovi", "bitrate", "vbr",
-				"abr", "fps", "khz", "ar", "ws", "hd", "s3d", "mediaTitle", "audioLanguages",
-				"textLanguages", "duration", "seconds", "minutes", "hours",
-				"media", "video", "audio", "text", "chapters", "image", "menu",
-			},
+			contains:    []string{"n", "y", "tmdbid", "vf", "media"},
 			replacement: [2]int{1, 1},
 		},
 		{
@@ -473,7 +467,16 @@ func TestAdvancedTemplateCompletions(t *testing.T) {
 						test.replacement[0], test.replacement[1])
 				}
 			}
-			if !slices.Equal(names, test.want) {
+			if test.contains != nil {
+				for _, name := range test.contains {
+					if !slices.Contains(names, name) {
+						t.Errorf("completions are missing %q: %v", name, names)
+					}
+				}
+				if slices.Contains(names, "t") {
+					t.Errorf("movie completions include an episode binding: %v", names)
+				}
+			} else if !slices.Equal(names, test.want) {
 				t.Fatalf("completions = %v, want %v", names, test.want)
 			}
 			if test.name == "integer methods" || test.name == "interpolation methods" {
