@@ -221,6 +221,36 @@ func TestFindUpdateFailure(t *testing.T) {
 	}
 }
 
+func TestCheckingAgainWhileCheckingOffersOnce(t *testing.T) {
+	application, _ := newUpdateTestApplication(t)
+	application.settings.SetSkippedVersion("0.5.0")
+	answer := make(chan struct{})
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		requests++
+		<-answer
+		_, _ = writer.Write([]byte(`{"tag_name":"v0.5.0","assets":[` +
+			`{"name":"FileGot-0.5.0-windows-amd64.zip","browser_download_url":"https://example.invalid/zip"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	application.updates = &update.Client{
+		HTTP: server.Client(), APIURL: server.URL, GOOS: "windows", GOARCH: "amd64",
+	}
+
+	application.findUpdate("0.4.0", false)
+	application.findUpdate("0.4.0", true)
+	close(answer)
+	application.updateTasks.Wait()
+
+	// The manual request shows even the skipped version, in a single dialog.
+	if requests != 1 || len(application.window.Canvas().Overlays().List()) != 1 {
+		t.Fatalf("requests = %d, dialogs = %d", requests, len(application.window.Canvas().Overlays().List()))
+	}
+	if !dialogShows(application, "is available") {
+		t.Fatal("manual request should be answered")
+	}
+}
+
 func TestRestartWarnsAboutTheFileList(t *testing.T) {
 	for _, loaded := range []bool{false, true} {
 		application, _ := newUpdateTestApplication(t)

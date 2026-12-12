@@ -52,12 +52,22 @@ func (application *Application) checkForUpdates() {
 	}
 }
 
+// findUpdate checks for a release. Asking again while a check runs does not
+// start another one, which would offer the same release twice.
 func (application *Application) findUpdate(version string, manual bool) {
+	if application.checkingUpdates {
+		application.manualCheck = application.manualCheck || manual
+		return
+	}
+	application.checkingUpdates, application.manualCheck = true, manual
 	application.updateTasks.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 		defer cancel()
 		release, err := application.updates.Latest(ctx, version)
-		fyne.Do(func() { application.showUpdateResult(version, release, err, manual) })
+		fyne.Do(func() {
+			application.checkingUpdates = false
+			application.showUpdateResult(version, release, err, application.manualCheck)
+		})
 	})
 }
 

@@ -49,6 +49,10 @@ type Application struct {
 	// installed is the program to restart once an update has replaced it.
 	installed    string
 	updateCancel context.CancelFunc
+	// checkingUpdates is set while a check runs, and manualCheck when the user
+	// is waiting for its result.
+	checkingUpdates bool
+	manualCheck     bool
 	// executable locates the program an update replaces.
 	executable func() (string, error)
 	// updateTasks tracks update checks and downloads still running.
