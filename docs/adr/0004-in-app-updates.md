@@ -4,7 +4,7 @@ FileGot reads the latest GitHub release at most once a day at startup, and on de
 
 The release job lists every zip in `SHA256SUMS` and signs that list with Ed25519. The app embeds the public key (`internal/update/release_key.pub`) and installs a zip only when its checksum is in a validly signed list under the expected versioned name. A checksum alone would be replaceable together with the files. The signature does not protect against a compromised build job, since that job's output is what gets signed, and it is not Windows code signing.
 
-Windows cannot overwrite a running program but can rename it, so the old one is moved to a `.old` file and removed at a later start. We wrote this in `internal/update` with the standard library instead of adding a self-update dependency.
+Windows cannot overwrite a running program but can rename it, so the old one is moved to a `.filegot-old` file and removed at a later start. We wrote this in `internal/update` with the standard library instead of adding a self-update dependency.
 
 Versions `0.0.1` (what a local `fyne package` stamps) and empty (`go run`) are development builds and are never offered an update.
 

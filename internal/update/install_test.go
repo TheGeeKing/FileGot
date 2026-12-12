@@ -153,6 +153,17 @@ func TestInstallRestoresProgramOnFailure(t *testing.T) {
 	assertOnly(t, directory, "FileGot.exe")
 }
 
+func TestCleanupKeepsBackupsMadeByTheUser(t *testing.T) {
+	directory := t.TempDir()
+	for _, name := range []string{"FileGot.exe", "FileGot.exe.0.4.0.old", "FileGot.exe.123.filegot-old", "FileGot.exe.old"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("program"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	Cleanup(filepath.Join(directory, "FileGot.exe"))
+	assertOnly(t, directory, "FileGot.exe", "FileGot.exe.0.4.0.old", "FileGot.exe.old")
+}
+
 func assertOnly(t *testing.T, directory string, names ...string) {
 	t.Helper()
 	entries, err := os.ReadDir(directory)

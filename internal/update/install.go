@@ -19,7 +19,8 @@ const (
 	archiveEntry = "FileGot.exe"
 
 	stagingPrefix = ".filegot-update-"
-	oldSuffix     = ".old"
+	// Specific to FileGot, so that Cleanup never removes a backup the user made.
+	oldSuffix = ".filegot-old"
 
 	maxChecksumsSize = 64 << 10
 	maxProgramSize   = 512 << 20
@@ -137,7 +138,7 @@ func extractProgram(archive io.ReaderAt, size int64, directory string) (path str
 // running program but does allow renaming it, so the old one is moved aside and
 // removed by Cleanup at a later start.
 func Install(executable, staged string) error {
-	// A name that is not taken: an earlier .old file may still be running.
+	// A name that is not taken: an earlier one may still be running.
 	placeholder, err := os.CreateTemp(filepath.Dir(executable), filepath.Base(executable)+".*"+oldSuffix)
 	if err != nil {
 		return fmt.Errorf("install update: %w", err)
