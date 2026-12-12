@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/TheGeeKing/FileGot/compare/v0.4.0...v0.5.0) (2026-12-12)
+
+
+### Features
+
+* in-app updates from signed GitHub releases ([#49](https://github.com/TheGeeKing/FileGot/issues/49)) ([9a380d9](https://github.com/TheGeeKing/FileGot/commit/9a380d9b4055ec8d44af9b89e6b6e42bad70d61a))
+
+
+### Bug Fixes
+
+* **rename:** avoid hidden attribute on SMB shares ([d1ea7a3](https://github.com/TheGeeKing/FileGot/commit/d1ea7a3e9801ffad4e22cadcf2a34744fd8ad06b))
+
 ## [0.4.0](https://github.com/TheGeeKing/FileGot/compare/v0.3.1...v0.4.0) (2026-10-25)
 
 
