@@ -20,6 +20,7 @@ import (
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/TheGeeKing/FileGot/internal/media"
 	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/update"
 )
@@ -216,6 +217,21 @@ func TestFindUpdateFailure(t *testing.T) {
 		}
 		if !application.settings.LastUpdateCheck().Equal(before) {
 			t.Fatalf("manual=%v: failed check was recorded", manual)
+		}
+	}
+}
+
+func TestRestartWarnsAboutTheFileList(t *testing.T) {
+	for _, loaded := range []bool{false, true} {
+		application, _ := newUpdateTestApplication(t)
+		if loaded {
+			application.files = []media.File{{Path: "show.mkv"}}
+		}
+
+		application.offerRestart()
+
+		if got := dialogShows(application, "file list will be cleared"); got != loaded {
+			t.Errorf("loaded=%v: warned = %v", loaded, got)
 		}
 	}
 }

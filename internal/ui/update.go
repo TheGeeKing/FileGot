@@ -226,7 +226,11 @@ func (application *Application) offerManualUpdate(release *update.Release, cause
 }
 
 func (application *Application) offerRestart() {
-	dialog.ShowConfirm("Update installed", "Restart FileGot now to use the new version?", func(restart bool) {
+	message := "Restart FileGot now to use the new version?"
+	if len(application.files) > 0 {
+		message += "\n\nThe current file list will be cleared."
+	}
+	dialog.ShowConfirm("Update installed", message, func(restart bool) {
 		if !restart {
 			return
 		}
