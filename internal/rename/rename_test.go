@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -131,6 +132,31 @@ func TestRollbackOnFailure(t *testing.T) {
 	}
 	if !exists(first) || !exists(second) {
 		t.Fatal("rollback did not restore all sources")
+	}
+}
+
+// Samba treats dot files as hidden and can keep that attribute after the
+// final rename, so no intermediate name may start with a dot.
+func TestTemporaryNameIsNotDotFile(t *testing.T) {
+	root := t.TempDir()
+	from := filepath.Join(root, "old.mkv")
+	if err := os.WriteFile(from, []byte("movie"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := NewManager(filepath.Join(root, "history.json"))
+	realRename := manager.rename
+	manager.rename = func(from, to string) error {
+		if name := filepath.Base(to); strings.HasPrefix(name, ".") {
+			t.Errorf("renamed through a dot file: %s", name)
+		}
+		return realRename(from, to)
+	}
+	if err := manager.Apply([]Operation{{From: from, To: filepath.Join(root, "new.mkv")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Undo(); err != nil {
+		t.Fatal(err)
 	}
 }
 

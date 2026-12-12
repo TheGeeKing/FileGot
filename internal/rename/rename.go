@@ -279,7 +279,7 @@ func temporaryPath(directory string) (string, error) {
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", err
 	}
-	return filepath.Join(directory, ".filegot-"+hex.EncodeToString(random[:])+".tmp"), nil
+	return filepath.Join(directory, "filegot-"+hex.EncodeToString(random[:])+".tmp"), nil
 }
 
 func pathKey(path string) string {
