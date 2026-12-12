@@ -29,13 +29,7 @@ import (
 )
 
 func TestMainWindowPresentation(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(
-		app,
-		settings.NewStore(app.Preferences()),
-		rename.NewManager(filepath.Join(t.TempDir(), "last-rename.json")),
-	)
+	application := newTestApplication(t)
 
 	prompt := findLabelWithText(application.window.Content(), "Drop video files or a folder here")
 	if prompt == nil || !application.empty.Visible() || application.table.Visible() {
@@ -78,13 +72,7 @@ func TestMainWindowPresentation(t *testing.T) {
 }
 
 func TestMediaDetailsRequireSelectedLocalFile(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(
-		app,
-		settings.NewStore(app.Preferences()),
-		rename.NewManager(filepath.Join(t.TempDir(), "last-rename.json")),
-	)
+	application := newTestApplication(t)
 	if application.mediaDetailsButton == nil || !application.mediaDetailsButton.Disabled() {
 		t.Fatal("media details should be disabled without a selected local file")
 	}
@@ -99,13 +87,7 @@ func TestMediaDetailsRequireSelectedLocalFile(t *testing.T) {
 }
 
 func TestTableColumnsSort(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(
-		app,
-		settings.NewStore(app.Preferences()),
-		rename.NewManager(filepath.Join(t.TempDir(), "last-rename.json")),
-	)
+	application := newTestApplication(t)
 	application.files = []media.File{
 		{Path: "zeta.mkv", Status: media.Review, Proposed: "beta.mkv"},
 		{Path: "Alpha.mkv", Status: media.Ready, Proposed: "zeta.mkv"},
@@ -242,13 +224,7 @@ func TestContextActionsFollowSelection(t *testing.T) {
 }
 
 func TestRemoveSelectedRows(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(
-		app,
-		settings.NewStore(app.Preferences()),
-		rename.NewManager(filepath.Join(t.TempDir(), "rename.json")),
-	)
+	application := newTestApplication(t)
 	application.files = []media.File{
 		{Path: "first.mkv"},
 		{Path: "second.mkv"},
@@ -268,13 +244,7 @@ func TestRemoveSelectedRows(t *testing.T) {
 }
 
 func TestRightClickSelectsRowAndPreservesSelectedRows(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(
-		app,
-		settings.NewStore(app.Preferences()),
-		rename.NewManager(filepath.Join(t.TempDir(), "rename.json")),
-	)
+	application := newTestApplication(t)
 	application.files = []media.File{
 		{Path: "first.mkv", Status: media.Ready, Proposed: "new-first.mkv"},
 		{Path: "second.mkv", Status: media.Ready, Proposed: "new-second.mkv"},
@@ -409,15 +379,7 @@ func TestManualReviewSearchRequiresTitle(t *testing.T) {
 }
 
 func TestExpectedEpisodeImportPairsAndDeduplicates(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
-	if err := store.Save(options); err != nil {
-		t.Fatal(err)
-	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	application.files = []media.File{{
 		Path:   filepath.Join("media", "Show.S01E01.MKV"),
 		Parsed: media.Parsed{Kind: media.Episode, Query: "Show", Season: 1, Episode: 1},
@@ -461,10 +423,7 @@ func TestExpectedEpisodeImportPairsShowWideNumbersToCanonicalPlacement(t *testin
 		{name: "bare number", path: filepath.Join("media", "03.mkv")},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			app := test.NewApp()
-			t.Cleanup(app.Quit)
-			store := settings.NewStore(app.Preferences())
-			application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+			application := newTestApplication(t)
 			application.files = []media.File{{Path: testCase.path, Parsed: media.Parse(testCase.path)}}
 
 			_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{
@@ -491,10 +450,7 @@ func TestExpectedEpisodeImportPairsShowWideNumbersToCanonicalPlacement(t *testin
 }
 
 func TestSeasonTwoImportPairsThreeDigitShowWidePrefix(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	path := filepath.Join("media", "Masters of the universe 1983 S02 CUSTOM MULTi 1080p Bluray HDLight x264", "066-MU066(1).mkv")
 	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
 
@@ -520,218 +476,111 @@ func TestSeasonTwoImportPairsThreeDigitShowWidePrefix(t *testing.T) {
 	}
 }
 
-func TestExpectedEpisodeImportPairsByExactNormalizedTitle(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	path := filepath.Join("media", "MU001-The cosmic comet.mkv")
-	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
+func TestImportEpisodesPairsLocalFile(t *testing.T) {
+	const season = "Masters of the universe 1983 S01 REPACK CUSTOM MULTi 1080p Bluray HDLight x264"
+	for _, testCase := range []struct {
+		name    string
+		path    string
+		episode tmdb.Episode
+	}{
+		{
+			name:    "exact normalized title",
+			path:    filepath.Join("media", "MU001-The cosmic comet.mkv"),
+			episode: tmdb.Episode{Name: "The Cosmic Comet", SeasonNumber: 1, EpisodeNumber: 20},
+		},
+		{
+			name:    "title before parenthesized suffix",
+			path:    filepath.Join("media", season, "02-MU006-Teela's Quest(1).mkv"),
+			episode: tmdb.Episode{Name: "Teela's Quest", SeasonNumber: 1, EpisodeNumber: 6},
+		},
+		{
+			name:    "unique leading episode number",
+			path:    filepath.Join("media", season, "01-MU004-Diamond Ray of Disappearance.mkv"),
+			episode: tmdb.Episode{Name: "Le rayon de la disparition", SeasonNumber: 1, EpisodeNumber: 1},
+		},
+		{
+			name:    "title with different case and separators",
+			path:    filepath.Join("media", "prefix_THE.cosmic_COMET_suffix.mkv"),
+			episode: tmdb.Episode{Name: "The Cosmic Comet", SeasonNumber: 1, EpisodeNumber: 20},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			application := newTestApplication(t)
+			application.files = []media.File{{Path: testCase.path, Parsed: media.Parse(testCase.path)}}
 
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{{
-		Name: "The Cosmic Comet", SeasonNumber: 1, EpisodeNumber: 20,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+			importTestEpisodes(t, application, 42, "Show", testCase.episode)
 
-	if len(application.files) != 1 || !application.files[0].IsEpisodePairing() ||
-		application.files[0].Candidate.Episode != 20 {
-		t.Fatalf("title-matched row = %#v", application.files)
-	}
-}
-
-func TestExpectedEpisodeImportPairsTitleBeforeParenthesizedSuffix(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	path := filepath.Join("media", "Masters of the universe 1983 S01 REPACK CUSTOM MULTi 1080p Bluray HDLight x264", "02-MU006-Teela's Quest(1).mkv")
-	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
-
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Masters of the Universe"}, []tmdb.Episode{{
-		Name: "Teela's Quest", SeasonNumber: 1, EpisodeNumber: 6,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(application.files) != 1 || !application.files[0].IsEpisodePairing() {
-		t.Fatalf("parenthesized suffix prevented title pairing: %#v", application.files)
-	}
-}
-
-func TestExpectedEpisodeImportPairsByUniqueLeadingEpisodeNumber(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	path := filepath.Join("media", "Masters of the universe 1983 S01 REPACK CUSTOM MULTi 1080p Bluray HDLight x264", "01-MU004-Diamond Ray of Disappearance.mkv")
-	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
-
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Les Maîtres de l'univers"}, []tmdb.Episode{{
-		Name: "Le rayon de la disparition", SeasonNumber: 1, EpisodeNumber: 1,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(application.files) != 1 || !application.files[0].IsEpisodePairing() ||
-		application.files[0].Candidate.Episode != 1 {
-		t.Fatalf("leading episode number did not pair: %#v", application.files)
+			if len(application.files) != 1 || !application.files[0].IsEpisodePairing() ||
+				application.files[0].Candidate.Episode != testCase.episode.EpisodeNumber {
+				t.Fatalf("files = %#v, want one paired row", application.files)
+			}
+		})
 	}
 }
 
-func TestLeadingEpisodeNumberPairingRefusesMultipleSeasons(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	application.files = []media.File{{Path: filepath.Join("media", "01-MU004-English title.mkv")}}
+func TestImportEpisodesLeavesAmbiguousFilesUnpaired(t *testing.T) {
+	comet := tmdb.Episode{Name: "The Cosmic Comet", SeasonNumber: 1, EpisodeNumber: 20}
+	for _, testCase := range []struct {
+		name     string
+		files    []string
+		episodes []tmdb.Episode
+	}{
+		{
+			name:  "episode number repeated across seasons",
+			files: []string{"01-MU004-English title.mkv"},
+			episodes: []tmdb.Episode{
+				{Name: "Titre français un", SeasonNumber: 1, EpisodeNumber: 1},
+				{Name: "Titre français deux", SeasonNumber: 2, EpisodeNumber: 1},
+			},
+		},
+		{
+			name:     "competing leading episode numbers",
+			files:    []string{"01-MU004-English title.mkv", "01-MU999-Another title.mkv"},
+			episodes: []tmdb.Episode{{Name: "Titre français", SeasonNumber: 1, EpisodeNumber: 1}},
+		},
+		{
+			name:     "competing titles",
+			files:    []string{"first-The cosmic comet.mkv", "second-The cosmic comet.mkv"},
+			episodes: []tmdb.Episode{comet},
+		},
+		{
+			name:     "partial title",
+			files:    []string{"MU001-Cosmic comet.mkv"},
+			episodes: []tmdb.Episode{comet},
+		},
+		{
+			name:     "different punctuation",
+			files:    []string{"Show-Rock Roll.mkv"},
+			episodes: []tmdb.Episode{{Name: "Rock & Roll", SeasonNumber: 1, EpisodeNumber: 1}},
+		},
+		{
+			name:  "duplicate expected titles",
+			files: []string{"Show-Pilot.mkv"},
+			episodes: []tmdb.Episode{
+				{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1},
+				{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 2},
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			application := newTestApplication(t)
+			for _, name := range testCase.files {
+				application.files = append(application.files, media.File{Path: filepath.Join("media", name)})
+			}
 
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{
-		{Name: "Titre français un", SeasonNumber: 1, EpisodeNumber: 1},
-		{Name: "Titre français deux", SeasonNumber: 2, EpisodeNumber: 1},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range application.files {
-		if file.IsEpisodePairing() {
-			t.Fatalf("repeated episode number across seasons should remain unpaired: %#v", application.files)
-		}
-	}
-}
+			importTestEpisodes(t, application, 42, "Show", testCase.episodes...)
 
-func TestLeadingEpisodeNumberPairingRefusesCompetingLocalFiles(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	application.files = []media.File{
-		{Path: filepath.Join("media", "01-MU004-English title.mkv")},
-		{Path: filepath.Join("media", "01-MU999-Another title.mkv")},
-	}
-
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{{
-		Name: "Titre français", SeasonNumber: 1, EpisodeNumber: 1,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range application.files {
-		if file.IsEpisodePairing() {
-			t.Fatalf("competing leading episode numbers should remain unpaired: %#v", application.files)
-		}
-	}
-}
-
-func TestExactTitlePairingRefusesCompetingLocalFiles(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	application.files = []media.File{
-		{Path: filepath.Join("media", "first-The cosmic comet.mkv")},
-		{Path: filepath.Join("media", "second-The cosmic comet.mkv")},
-	}
-
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{{
-		Name: "The Cosmic Comet", SeasonNumber: 1, EpisodeNumber: 20,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, file := range application.files {
-		if file.IsEpisodePairing() {
-			t.Fatalf("competing files should remain unpaired: %#v", application.files)
-		}
-	}
-}
-
-func TestExactTitlePairingNormalizesCaseAndSeparators(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	application.files = []media.File{{Path: filepath.Join("media", "prefix_THE.cosmic_COMET_suffix.mkv")}}
-
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{{
-		Name: "The Cosmic Comet", SeasonNumber: 1, EpisodeNumber: 20,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(application.files) != 1 || !application.files[0].IsEpisodePairing() {
-		t.Fatalf("normalized title did not pair: %#v", application.files)
-	}
-}
-
-func TestExactTitlePairingRequiresCompleteTitle(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	application.files = []media.File{{Path: filepath.Join("media", "MU001-Cosmic comet.mkv")}}
-
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{{
-		Name: "The Cosmic Comet", SeasonNumber: 1, EpisodeNumber: 20,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range application.files {
-		if file.IsEpisodePairing() {
-			t.Fatalf("partial title should remain unpaired: %#v", application.files)
-		}
-	}
-}
-
-func TestExactTitlePairingPreservesMeaningfulPunctuation(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	application.files = []media.File{{Path: filepath.Join("media", "Show-Rock Roll.mkv")}}
-
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{{
-		Name: "Rock & Roll", SeasonNumber: 1, EpisodeNumber: 1,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range application.files {
-		if file.IsEpisodePairing() {
-			t.Fatalf("different punctuation should remain unpaired: %#v", application.files)
-		}
-	}
-}
-
-func TestExactTitlePairingRefusesDuplicateExpectedTitles(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	application.files = []media.File{{Path: filepath.Join("media", "Show-Pilot.mkv")}}
-
-	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{
-		{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1},
-		{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 2},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range application.files {
-		if file.IsEpisodePairing() {
-			t.Fatalf("duplicate expected titles should remain unpaired: %#v", application.files)
-		}
+			for _, file := range application.files {
+				if file.IsEpisodePairing() {
+					t.Fatalf("file should remain unpaired: %#v", application.files)
+				}
+			}
+		})
 	}
 }
 
 func TestEpisodeIdentifierPairingPrecedesConflictingExactTitle(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	application.files = []media.File{{
 		Path:   `C:\media\Show.S01E01.Second.mkv`,
 		Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 1},
@@ -750,15 +599,7 @@ func TestEpisodeIdentifierPairingPrecedesConflictingExactTitle(t *testing.T) {
 }
 
 func TestAutomaticPairingRefusesAmbiguousExpectedEpisodes(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
-	if err := store.Save(options); err != nil {
-		t.Fatal(err)
-	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	episode := []tmdb.Episode{{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1}}
 	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "First"}, episode); err != nil {
 		t.Fatal(err)
@@ -781,15 +622,7 @@ func TestAutomaticPairingRefusesAmbiguousExpectedEpisodes(t *testing.T) {
 }
 
 func TestAutomaticPairingHandlesMultipleFilesAddedAfterImport(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
-	if err := store.Save(options); err != nil {
-		t.Fatal(err)
-	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
 		{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1},
 		{Name: "Second", SeasonNumber: 1, EpisodeNumber: 2},
@@ -815,15 +648,7 @@ func TestAutomaticPairingHandlesMultipleFilesAddedAfterImport(t *testing.T) {
 }
 
 func TestAutomaticPairingRefusesAmbiguousLocalFiles(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
-	if err := store.Save(options); err != nil {
-		t.Fatal(err)
-	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
 		{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1},
 	}); err != nil {
@@ -845,15 +670,7 @@ func TestAutomaticPairingRefusesAmbiguousLocalFiles(t *testing.T) {
 }
 
 func TestManualExpectedPairingCanChangeAndRemove(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
-	if err := store.Save(options); err != nil {
-		t.Fatal(err)
-	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	episode := []tmdb.Episode{{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1}}
 	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "First"}, episode); err != nil {
 		t.Fatal(err)
@@ -899,10 +716,7 @@ func TestManualExpectedPairingCanChangeAndRemove(t *testing.T) {
 }
 
 func TestBulkExpectedAlignmentPreservesSelectionOrder(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
 		{Name: "One", SeasonNumber: 1, EpisodeNumber: 1},
 		{Name: "Two", SeasonNumber: 1, EpisodeNumber: 2},
@@ -938,9 +752,7 @@ func TestBulkExpectedAlignmentPreservesSelectionOrder(t *testing.T) {
 }
 
 func TestBulkExpectedAlignmentRefusesOccupiedRangeWithoutChanges(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(app, settings.NewStore(app.Preferences()), rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
 		{Name: "One", SeasonNumber: 1, EpisodeNumber: 1},
 		{Name: "Two", SeasonNumber: 1, EpisodeNumber: 2},
@@ -976,13 +788,7 @@ func TestBulkExpectedAlignmentRefusesOccupiedRangeWithoutChanges(t *testing.T) {
 }
 
 func TestRenameIgnoresAndRetainsUnpairedExpectedEpisodes(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(
-		app,
-		settings.NewStore(app.Preferences()),
-		rename.NewManager(filepath.Join(t.TempDir(), "rename.json")),
-	)
+	application := newTestApplication(t)
 	application.files = []media.File{
 		{
 			Path: `C:\media\Show.S01E01.mkv`, Imported: true, Status: media.Ready,
@@ -1105,16 +911,12 @@ func TestSameNameFileCanWritePendingMetadata(t *testing.T) {
 }
 
 func TestRenameOperationsQueueMetadataForSupportedContainers(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
+	application := newTestApplication(t)
+	options := application.settings.Load()
 	options.WriteEmbeddedMetadata = true
-	if err := store.Save(options); err != nil {
+	if err := application.settings.Save(options); err != nil {
 		t.Fatal(err)
 	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
 	application.files = []media.File{{
 		Path: `C:\media\Show.S01E01.mkv`, Proposed: "Show - S01E01 - Pilot.mkv", Status: media.Ready,
 		Candidate: media.Candidate{ID: 1, Kind: media.Episode, Title: "Show", EpisodeTitle: "Pilot", Season: 1, Episode: 1},
@@ -1134,16 +936,12 @@ func TestRenameOperationsQueueMetadataForSupportedContainers(t *testing.T) {
 }
 
 func TestMarkMetadataPendingRespectsSetting(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
+	application := newTestApplication(t)
+	options := application.settings.Load()
 	options.WriteEmbeddedMetadata = false
-	if err := store.Save(options); err != nil {
+	if err := application.settings.Save(options); err != nil {
 		t.Fatal(err)
 	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
 	files := []media.File{{
 		Path: "movie.mkv", Status: media.Ready, Proposed: "Movie.mkv",
 		Candidate: media.Candidate{ID: 1, Kind: media.Movie, Title: "Movie"}, MetadataPending: true,
@@ -1155,16 +953,12 @@ func TestMarkMetadataPendingRespectsSetting(t *testing.T) {
 }
 
 func TestMarkMetadataPendingOnProbeError(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
+	application := newTestApplication(t)
+	options := application.settings.Load()
 	options.WriteEmbeddedMetadata = true
-	if err := store.Save(options); err != nil {
+	if err := application.settings.Save(options); err != nil {
 		t.Fatal(err)
 	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
 	files := []media.File{{
 		Path: filepath.Join(t.TempDir(), "missing.mkv"), Status: media.Ready, Proposed: "Movie.mkv",
 		Candidate: media.Candidate{ID: 1, Kind: media.Movie, Title: "Movie"},
@@ -1232,9 +1026,7 @@ func TestFilesAfterSuccessfulRenameKeepMetadataWriteFailures(t *testing.T) {
 		t.Fatalf("unrenamed row = %#v", remaining[1])
 	}
 
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(app, settings.NewStore(app.Preferences()), rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
 	if got := application.statusText(remaining[0]); got != metadataWriteFailedStatus {
 		t.Fatalf("status text = %q", got)
 	}
@@ -1266,16 +1058,12 @@ func TestApplyMetadataWriteResultsMarksFailuresPerRow(t *testing.T) {
 }
 
 func TestUnsupportedContainerKeepsReadyRenameWithStatusLabel(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
+	application := newTestApplication(t)
+	options := application.settings.Load()
 	options.WriteEmbeddedMetadata = true
-	if err := store.Save(options); err != nil {
+	if err := application.settings.Save(options); err != nil {
 		t.Fatal(err)
 	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
 	application.files = []media.File{
 		{Path: "selected.avi", Status: media.Ready, Proposed: "selected-new.avi"},
 		{Path: "other.mkv", Status: media.Ready, Proposed: "other-new.mkv"},
@@ -1302,7 +1090,7 @@ func TestUnsupportedContainerKeepsReadyRenameWithStatusLabel(t *testing.T) {
 	}
 
 	options.WriteEmbeddedMetadata = false
-	if err := store.Save(options); err != nil {
+	if err := application.settings.Save(options); err != nil {
 		t.Fatal(err)
 	}
 	if got := application.statusText(application.files[0]); got != string(media.Ready) {
@@ -1314,13 +1102,7 @@ func TestUnsupportedContainerKeepsReadyRenameWithStatusLabel(t *testing.T) {
 }
 
 func TestUnchangedFileIsNeutralAndSkipped(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	application := New(
-		app,
-		settings.NewStore(app.Preferences()),
-		rename.NewManager(filepath.Join(t.TempDir(), "rename.json")),
-	)
+	application := newTestApplication(t)
 	application.files = []media.File{
 		{Path: filepath.Join("media", "old.mkv"), Status: media.Ready, Proposed: "new.mkv"},
 		{Path: filepath.Join("media", "same.mkv"), Status: media.Ready, Proposed: "same.mkv"},
@@ -1354,15 +1136,8 @@ func TestUnchangedFileIsNeutralAndSkipped(t *testing.T) {
 }
 
 func TestNamingPatternRefreshesExpectedAndPairedRows(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	store := settings.NewStore(app.Preferences())
-	options := settings.Defaults()
-	options.TMDBToken = "token"
-	if err := store.Save(options); err != nil {
-		t.Fatal(err)
-	}
-	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+	application := newTestApplication(t)
+	options := application.settings.Load()
 	application.files = []media.File{{
 		Path:   `C:\media\Show.S01E01.mp4`,
 		Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 1},
@@ -1375,7 +1150,7 @@ func TestNamingPatternRefreshesExpectedAndPairedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	options.EpisodePattern = "{series}.S{season}E{episode}.{episode_title}"
-	if err := store.Save(options); err != nil {
+	if err := application.settings.Save(options); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1654,6 +1429,28 @@ func hasNamingSyntax(rows []namingSyntaxRow, syntax string) bool {
 	return slices.ContainsFunc(rows, func(row namingSyntaxRow) bool {
 		return row.Syntax == syntax && row.Description != "" && row.Example != "" && row.Type != ""
 	})
+}
+
+// newTestApplication builds an application with a configured TMDB token and
+// its own rename journal.
+func newTestApplication(t *testing.T) *Application {
+	t.Helper()
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	store := settings.NewStore(app.Preferences())
+	options := settings.Defaults()
+	options.TMDBToken = "token"
+	if err := store.Save(options); err != nil {
+		t.Fatal(err)
+	}
+	return New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
+}
+
+func importTestEpisodes(t *testing.T, application *Application, showID int, name string, episodes ...tmdb.Episode) {
+	t.Helper()
+	if _, err := application.importEpisodes(tmdb.Show{ID: showID, Name: name}, episodes); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func expectedRows(files []media.File) (paired, unpaired int) {
