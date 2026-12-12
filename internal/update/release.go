@@ -3,10 +3,12 @@ package update
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -48,6 +50,16 @@ type Client struct {
 	APIURL string
 	GOOS   string
 	GOARCH string
+	// Key verifies release checksums. Without it nothing can be installed.
+	Key ed25519.PublicKey
+}
+
+// NewClient returns a client for FileGot's releases on this platform.
+func NewClient() *Client {
+	return &Client{
+		HTTP: http.DefaultClient, APIURL: latestReleaseURL,
+		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Key: PublicKey(),
+	}
 }
 
 // IsDevelopment reports whether version belongs to a build that no release
