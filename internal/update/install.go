@@ -161,6 +161,10 @@ func Install(executable, staged string) error {
 // Cleanup removes what earlier updates of executable left behind. It is best
 // effort: a file still in use is left for the next start.
 func Cleanup(executable string) {
+	// Updates replace the program a link points to, so look next to that one.
+	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+		executable = resolved
+	}
 	directory := filepath.Dir(executable)
 	entries, err := os.ReadDir(directory)
 	if err != nil {

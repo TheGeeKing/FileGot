@@ -164,6 +164,23 @@ func TestCleanupKeepsBackupsMadeByTheUser(t *testing.T) {
 	assertOnly(t, directory, "FileGot.exe", "FileGot.exe.0.4.0.old", "FileGot.exe.old")
 }
 
+func TestCleanupFollowsLinks(t *testing.T) {
+	directory := t.TempDir()
+	executable := filepath.Join(directory, "FileGot.exe")
+	for _, path := range []string{executable, executable + ".123" + oldSuffix} {
+		if err := os.WriteFile(path, []byte("program"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "filegot")
+	if err := os.Symlink(executable, link); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	Cleanup(link)
+	assertOnly(t, directory, "FileGot.exe")
+}
+
 func assertOnly(t *testing.T, directory string, names ...string) {
 	t.Helper()
 	entries, err := os.ReadDir(directory)
