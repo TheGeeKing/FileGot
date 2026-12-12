@@ -49,6 +49,10 @@ type Application struct {
 	// installed is the program to restart once an update has replaced it.
 	installed    string
 	updateCancel context.CancelFunc
+	// executable locates the program an update replaces.
+	executable func() (string, error)
+	// updateTasks tracks update checks and downloads still running.
+	updateTasks sync.WaitGroup
 
 	clientMu    sync.Mutex
 	clientToken string
@@ -83,6 +87,7 @@ func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Applicat
 	application := &Application{
 		app: app, window: app.NewWindow("FileGot"), settings: store, renamer: renamer,
 		metadataWriter: metadata.NewWriter(), updates: update.NewClient(),
+		executable: currentExecutable,
 		selected: -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
 	}
 	application.build()

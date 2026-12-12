@@ -53,12 +53,12 @@ func (application *Application) checkForUpdates() {
 }
 
 func (application *Application) findUpdate(version string, manual bool) {
-	go func() {
+	application.updateTasks.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 		defer cancel()
 		release, err := application.updates.Latest(ctx, version)
 		fyne.Do(func() { application.showUpdateResult(version, release, err, manual) })
-	}()
+	})
 }
 
 // showUpdateResult records a completed check and reports it. A check that could
@@ -143,7 +143,7 @@ func (application *Application) installUpdate(release *update.Release) {
 			"Wait for the current operation to finish, then check for updates again.", application.window)
 		return
 	}
-	executable, err := currentExecutable()
+	executable, err := application.executable()
 	if err != nil {
 		dialog.ShowError(err, application.window)
 		return
@@ -161,7 +161,7 @@ func (application *Application) installUpdate(release *update.Release) {
 	application.updateButtons()
 	progress.Show()
 
-	go func() {
+	application.updateTasks.Go(func() {
 		shown := 0.0
 		staged, err := application.updates.Download(ctx, release, filepath.Dir(executable),
 			func(done, total int64) {
@@ -192,7 +192,7 @@ func (application *Application) installUpdate(release *update.Release) {
 				application.finishUpdate(release, executable, staged)
 			}
 		})
-	}()
+	})
 }
 
 func (application *Application) finishUpdate(release *update.Release, executable, staged string) {
