@@ -32,6 +32,7 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
+	"github.com/TheGeeKing/FileGot/internal/update"
 )
 
 var leadingEpisodeNumberPattern = regexp.MustCompile(`^0*([1-9]\d{0,2})(?:[\s._-]+)`)
@@ -44,6 +45,18 @@ type Application struct {
 	settings       *settings.Store
 	renamer        *rename.Manager
 	metadataWriter *metadata.Writer
+	updates        *update.Client
+	// installed is the program to restart once an update has replaced it.
+	installed    string
+	updateCancel context.CancelFunc
+	// checkingUpdates is set while a check runs, and manualCheck when the user
+	// is waiting for its result.
+	checkingUpdates bool
+	manualCheck     bool
+	// executable locates the program an update replaces.
+	executable func() (string, error)
+	// updateTasks tracks update checks and downloads still running.
+	updateTasks sync.WaitGroup
 
 	clientMu    sync.Mutex
 	clientToken string
@@ -77,8 +90,9 @@ type Application struct {
 func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Application {
 	application := &Application{
 		app: app, window: app.NewWindow("FileGot"), settings: store, renamer: renamer,
-		metadataWriter: metadata.NewWriter(),
-		selected:       -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
+		metadataWriter: metadata.NewWriter(), updates: update.NewClient(),
+		executable: currentExecutable,
+		selected: -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
 	}
 	application.build()
 	return application
@@ -106,6 +120,8 @@ func (application *Application) Run() {
 			},
 			application.window,
 		)
+	} else {
+		application.checkForUpdatesOnStartup()
 	}
 	application.app.Run()
 }
@@ -228,9 +244,13 @@ func (application *Application) build() {
 			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItemWithIcon("Settings", theme.SettingsIcon(), showSettings),
 		),
-		fyne.NewMenu("Help", fyne.NewMenuItemWithIcon("About", theme.InfoIcon(), func() {
-			ShowAbout(application.app, application.window)
-		})),
+		fyne.NewMenu(
+			"Help",
+			fyne.NewMenuItemWithIcon("Check for Updates", theme.DownloadIcon(), application.checkForUpdates),
+			fyne.NewMenuItemWithIcon("About", theme.InfoIcon(), func() {
+				ShowAbout(application.app, application.window)
+			}),
+		),
 	))
 
 	toolbar := container.NewHScroll(container.NewHBox(
@@ -276,6 +296,9 @@ func (application *Application) build() {
 		application.addPaths(paths)
 	})
 	application.window.SetOnClosed(func() {
+		if application.updateCancel != nil {
+			application.updateCancel()
+		}
 		if application.cancel != nil {
 			application.cancel()
 		}

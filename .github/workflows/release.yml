@@ -224,11 +224,33 @@ jobs:
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
+      # Each by name, and Windows last: the app installs that zip, so a file of
+      # the same name from the self-hosted Linux build must not replace it.
       - uses: actions/download-artifact@v8
         with:
+          name: FileGot-linux-amd64
           path: artifacts
-          pattern: FileGot-*
-          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: FileGot-darwin-arm64
+          path: artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: FileGot-windows-amd64
+          path: artifacts
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The app only installs an update whose checksum this signature covers.
+      - name: Sign checksums
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: go run ./internal/update/signtool sign -dir artifacts
 
       - name: Attach artifacts to release
         env:
@@ -241,5 +263,8 @@ jobs:
             find artifacts -print >&2 || true
             exit 1
           fi
+          sums=(artifacts/SHA256SUMS*)
           # release-please already created the GitHub Release (with notes).
+          # Checksums go first: the app offers a zip as soon as it appears.
+          gh release upload "${tag}" "${sums[@]}" --clobber
           gh release upload "${tag}" "${files[@]}" --clobber

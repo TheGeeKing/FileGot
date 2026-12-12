@@ -10,11 +10,16 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/ui"
+	"github.com/TheGeeKing/FileGot/internal/update"
 )
 
 const appID = "com.github.thegeeking.filegot"
 
 func main() {
+	if executable, err := os.Executable(); err == nil {
+		update.Cleanup(executable)
+	}
+
 	a := app.NewWithID(appID)
 
 	configDir, err := os.UserConfigDir()

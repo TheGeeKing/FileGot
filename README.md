@@ -47,6 +47,13 @@ go test -race ./...
 The first Fyne build compiles native graphics dependencies and can take
 several minutes.
 
+## Updates
+
+Released builds check GitHub for a newer version once a day (this can be turned
+off in **Settings → Behavior**) and from **Help → Check for Updates**. On
+Windows FileGot can download, verify, and install it; elsewhere it opens the
+release page. See [ADR 0004](docs/adr/0004-in-app-updates.md).
+
 ## Safety
 
 FileGot validates the complete batch before renaming. It never overwrites an

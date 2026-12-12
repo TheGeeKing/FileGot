@@ -165,6 +165,8 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	ignoreHidden.SetChecked(current.IgnoreHidden)
 	sortMatchedByStatus := widget.NewCheck("Sort matched files by status", nil)
 	sortMatchedByStatus.SetChecked(current.SortMatchedByStatus)
+	checkForUpdates := widget.NewCheck("Check for updates at startup", nil)
+	checkForUpdates.SetChecked(current.CheckForUpdates)
 	writeEmbeddedMetadata := widget.NewCheck("Write embedded metadata to media files", nil)
 	writeEmbeddedMetadata.SetChecked(current.WriteEmbeddedMetadata)
 	fields := current.EmbeddedMetadataFields
@@ -227,6 +229,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 			IncludeSpecials: includeSpecials.Checked,
 			ConfirmRename:   confirmRename.Checked, IgnoreHidden: ignoreHidden.Checked,
 			SortMatchedByStatus:   sortMatchedByStatus.Checked,
+			CheckForUpdates:       checkForUpdates.Checked,
 			WriteEmbeddedMetadata: writeEmbeddedMetadata.Checked,
 			EmbeddedMetadataFields: metadata.WriteFields{
 				Title: fieldTitle.Checked, OriginalTitle: fieldOriginalTitle.Checked,
@@ -334,6 +337,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	confirmRename.OnChanged = func(bool) { refreshValidation() }
 	ignoreHidden.OnChanged = func(bool) { refreshValidation() }
 	sortMatchedByStatus.OnChanged = func(bool) { refreshValidation() }
+	checkForUpdates.OnChanged = func(bool) { refreshValidation() }
 	writeEmbeddedMetadata.OnChanged = func(enabled bool) {
 		setEmbeddedFieldEnabled(enabled)
 		refreshValidation()
@@ -421,6 +425,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		confirmRename,
 		ignoreHidden,
 		sortMatchedByStatus,
+		checkForUpdates,
 		writeEmbeddedMetadata,
 		container.NewPadded(embeddedFieldsBox),
 	))
@@ -458,6 +463,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		confirmRename.SetChecked(defaults.ConfirmRename)
 		ignoreHidden.SetChecked(defaults.IgnoreHidden)
 		sortMatchedByStatus.SetChecked(defaults.SortMatchedByStatus)
+		checkForUpdates.SetChecked(defaults.CheckForUpdates)
 		writeEmbeddedMetadata.SetChecked(defaults.WriteEmbeddedMetadata)
 		defaultsFields := defaults.EmbeddedMetadataFields
 		fieldTitle.SetChecked(defaultsFields.Title)

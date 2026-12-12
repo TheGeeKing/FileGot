@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 
@@ -44,6 +45,7 @@ type Settings struct {
 	ConfirmRename          bool
 	IgnoreHidden           bool
 	SortMatchedByStatus    bool
+	CheckForUpdates        bool
 	WriteEmbeddedMetadata  bool
 	EmbeddedMetadataFields metadata.WriteFields
 }
@@ -71,6 +73,7 @@ func Defaults() Settings {
 		IncludeSpecials:        true,
 		ConfirmRename:          true,
 		IgnoreHidden:           true,
+		CheckForUpdates:        true,
 		EmbeddedMetadataFields: metadata.AllWriteFields(),
 	}
 }
@@ -116,6 +119,7 @@ func (store *Store) Load() Settings {
 		ConfirmRename:          prefs.BoolWithFallback("behavior.confirm_rename", defaults.ConfirmRename),
 		IgnoreHidden:           prefs.BoolWithFallback("behavior.ignore_hidden", defaults.IgnoreHidden),
 		SortMatchedByStatus:    prefs.BoolWithFallback("behavior.sort_matched_by_status", defaults.SortMatchedByStatus),
+		CheckForUpdates:        prefs.BoolWithFallback("update.check_on_startup", defaults.CheckForUpdates),
 		WriteEmbeddedMetadata:  prefs.BoolWithFallback("behavior.write_embedded_metadata", defaults.WriteEmbeddedMetadata),
 		EmbeddedMetadataFields: loadEmbeddedMetadataFields(prefs, defaults.EmbeddedMetadataFields),
 	}
@@ -188,6 +192,7 @@ func (store *Store) Save(value Settings) error {
 	prefs.SetBool("behavior.confirm_rename", value.ConfirmRename)
 	prefs.SetBool("behavior.ignore_hidden", value.IgnoreHidden)
 	prefs.SetBool("behavior.sort_matched_by_status", value.SortMatchedByStatus)
+	prefs.SetBool("update.check_on_startup", value.CheckForUpdates)
 	prefs.SetBool("behavior.write_embedded_metadata", value.WriteEmbeddedMetadata)
 	fields := value.EmbeddedMetadataFields
 	prefs.SetBool("behavior.embedded_metadata.title", fields.Title)
@@ -202,6 +207,27 @@ func (store *Store) Save(value Settings) error {
 	prefs.SetBool("behavior.embedded_metadata.tmdb_id", fields.TMDBID)
 	prefs.SetBool("behavior.embedded_metadata.series_info", fields.SeriesInfo)
 	return nil
+}
+
+// The update state below is written on its own: Save refuses everything while
+// the settings are invalid, such as before a TMDB token is entered.
+
+// LastUpdateCheck is when releases were last read successfully.
+func (store *Store) LastUpdateCheck() time.Time {
+	return time.Unix(int64(store.preferences.Int("update.last_check")), 0)
+}
+
+func (store *Store) SetLastUpdateCheck(at time.Time) {
+	store.preferences.SetInt("update.last_check", int(at.Unix()))
+}
+
+// SkippedVersion is the release the user chose not to be told about again.
+func (store *Store) SkippedVersion() string {
+	return store.preferences.String("update.skipped_version")
+}
+
+func (store *Store) SetSkippedVersion(version string) {
+	store.preferences.SetString("update.skipped_version", version)
 }
 
 func (value Settings) FormatName(originalPath string, candidate media.Candidate) (string, error) {
