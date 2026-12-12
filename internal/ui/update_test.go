@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -49,5 +50,17 @@ func TestOfferUpdateShowsDialog(t *testing.T) {
 		return ok && label.Text == "FileGot 0.5.0 is available. You have 0.4.0."
 	}) {
 		t.Fatal("update dialog should name both versions")
+	}
+}
+
+func TestUpdateWithoutDownloadIsCheckedAgain(t *testing.T) {
+	application := newTestApplication(t)
+	before := application.settings.LastUpdateCheck()
+
+	err := fmt.Errorf("FileGot 0.5.0: %w", update.ErrNoDownload)
+	application.showUpdateResult("0.4.0", nil, err, false)
+
+	if got := application.settings.LastUpdateCheck(); !got.Equal(before) {
+		t.Fatalf("last check = %v, want it unchanged", got)
 	}
 }

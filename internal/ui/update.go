@@ -57,25 +57,34 @@ func (application *Application) findUpdate(version string, manual bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 		defer cancel()
 		release, err := application.updates.Latest(ctx, version)
-		fyne.Do(func() {
-			if err != nil {
-				if manual {
-					dialog.ShowError(fmt.Errorf("check for updates: %w", err), application.window)
-				}
-				return
-			}
-			application.settings.SetLastUpdateCheck(time.Now())
-			switch {
-			case release == nil:
-				if manual {
-					dialog.ShowInformation("Check for Updates",
-						fmt.Sprintf("FileGot %s is up to date.", version), application.window)
-				}
-			case manual || release.Version != application.settings.SkippedVersion():
-				application.offerUpdate(version, release)
-			}
-		})
+		fyne.Do(func() { application.showUpdateResult(version, release, err, manual) })
 	}()
+}
+
+// showUpdateResult records a completed check and reports it. A check that could
+// not offer a release it found is not recorded, so the next start tries again.
+func (application *Application) showUpdateResult(version string, release *update.Release, err error, manual bool) {
+	if err != nil {
+		switch {
+		case !manual:
+		case errors.Is(err, update.ErrNoDownload):
+			dialog.ShowInformation("Check for Updates",
+				fmt.Sprintf("%v.\n\nTry again later.", err), application.window)
+		default:
+			dialog.ShowError(fmt.Errorf("check for updates: %w", err), application.window)
+		}
+		return
+	}
+	application.settings.SetLastUpdateCheck(time.Now())
+	switch {
+	case release == nil:
+		if manual {
+			dialog.ShowInformation("Check for Updates",
+				fmt.Sprintf("FileGot %s is up to date.", version), application.window)
+		}
+	case manual || release.Version != application.settings.SkippedVersion():
+		application.offerUpdate(version, release)
+	}
 }
 
 func (application *Application) offerUpdate(current string, release *update.Release) {

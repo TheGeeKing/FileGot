@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +26,10 @@ const (
 
 	maxReleaseResponse = 1 << 20
 )
+
+// ErrNoDownload reports a newer release that has no file for this platform,
+// usually because CI is still uploading it.
+var ErrNoDownload = errors.New("no download for this system yet")
 
 // Asset is one file attached to a release.
 type Asset struct {
@@ -72,8 +77,8 @@ func IsDevelopment(version string) bool {
 	return !ok
 }
 
-// Latest returns the latest release if it is newer than current and already has
-// a download for this platform. It returns nil when there is nothing to offer.
+// Latest returns the latest release if it is newer than current, or nil if it is
+// not. A newer release without a download for this platform is ErrNoDownload.
 func (client *Client) Latest(ctx context.Context, current string) (*Release, error) {
 	installed, ok := parseVersion(current)
 	if !ok {
@@ -117,7 +122,7 @@ func (client *Client) Latest(ctx context.Context, current string) (*Release, err
 	}
 	// The release is published before CI finishes uploading its files.
 	if release.archive.URL == "" {
-		return nil, nil
+		return nil, fmt.Errorf("FileGot %s: %w", version, ErrNoDownload)
 	}
 	return release, nil
 }
