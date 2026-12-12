@@ -408,6 +408,9 @@ func TestResolveLeavesEpisodeOriginalTitleEmptyWithoutOriginalName(t *testing.T)
 	}, media.Candidate{
 		ID: 2, Kind: media.Episode, Title: "Series", OriginalLanguage: "ja",
 	}, options)
+	if episode.Status != media.Ready {
+		t.Fatalf("status = %q message = %q", episode.Status, episode.Message)
+	}
 	if episode.Candidate.OriginalEpisodeTitle != "" {
 		t.Fatalf("original title = %q, want empty when original_name missing", episode.Candidate.OriginalEpisodeTitle)
 	}

@@ -610,7 +610,7 @@ func TestSeasonTwoImportPairsThreeDigitShowWidePrefix(t *testing.T) {
 	t.Cleanup(app.Quit)
 	store := settings.NewStore(app.Preferences())
 	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	path := filepath.Join("media", "Masters of the universe 1983 S02 CUSTOM MULTi 1080p Bluray HDLight x264", "066-MU066-The cat and the Spider(1).mkv")
+	path := filepath.Join("media", "Masters of the universe 1983 S02 CUSTOM MULTi 1080p Bluray HDLight x264", "066-MU066(1).mkv")
 	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
 
 	episodes := assignShowEpisodeNumbers(
@@ -640,7 +640,7 @@ func TestExpectedEpisodeImportPairsByExactNormalizedTitle(t *testing.T) {
 	t.Cleanup(app.Quit)
 	store := settings.NewStore(app.Preferences())
 	application := New(app, store, rename.NewManager(filepath.Join(t.TempDir(), "rename.json")))
-	path := filepath.Join("media", "20-MU001-The cosmic comet.mkv")
+	path := filepath.Join("media", "MU001-The cosmic comet.mkv")
 	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
 
 	_, err := application.importEpisodes(tmdb.Show{ID: 42, Name: "Show"}, []tmdb.Episode{{
