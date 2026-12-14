@@ -15,6 +15,9 @@ type Batch struct {
 	ID          string    `json:"id"`
 	CompletedAt time.Time `json:"completed_at"`
 	Files       []File    `json:"files"`
+	// CreatedDirs are the directories that the batch created and that no revert
+	// has removed, outermost first.
+	CreatedDirs []string `json:"created_dirs,omitempty"`
 }
 
 // File is one rename of a batch.
@@ -98,19 +101,24 @@ func (manager *Manager) Revert(id string, files []int) error {
 		if problem := problems[file]; problem != "" {
 			refused = append(refused, fmt.Errorf("%s: %s", filepath.Base(record.To), problem))
 		}
-		operations = append(operations, Operation{From: record.To, To: record.From})
+		operations = append(operations, Operation{From: record.To, To: record.From, restore: true})
 	}
 	if len(refused) > 0 {
 		return fmt.Errorf("nothing was reverted:\n%w", errors.Join(refused...))
 	}
-	ops, err := prepare(operations)
+	ops, directories, err := manager.prepare(operations)
 	if err != nil {
 		return err
 	}
 	stored.Pending = &transaction{
 		Mode: modeRevert, CreatedAt: time.Now().UTC(), Ops: ops, BatchID: id, Reverting: files,
+		CreatedDirs: directories,
 	}
-	return manager.run(stored)
+	if err := manager.run(stored); err != nil {
+		return err
+	}
+	manager.removeLeftDirectories(operations)
+	return nil
 }
 
 // problems says why files of the batch at index cannot be reverted together.

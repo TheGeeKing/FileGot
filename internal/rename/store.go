@@ -47,7 +47,7 @@ func (stored history) committed(now time.Time) history {
 		stored.Batches[index].Files = files
 		return stored
 	}
-	batch := Batch{ID: pending.BatchID, CompletedAt: now}
+	batch := Batch{ID: pending.BatchID, CompletedAt: now, CreatedDirs: pending.CreatedDirs}
 	for _, operation := range pending.Ops {
 		batch.Files = append(batch.Files, File{From: operation.From, To: operation.To})
 	}

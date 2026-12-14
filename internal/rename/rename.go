@@ -20,6 +20,11 @@ var ErrPendingRecovery = errors.New("an interrupted rename must be recovered fir
 type Operation struct {
 	From string
 	To   string
+	// Root is the library folder to move the file into. Without it To has to
+	// stay in the directory of From.
+	Root string
+	// restore lets Revert move a file back to another directory.
+	restore bool
 }
 
 type journalOperation struct {
@@ -41,6 +46,8 @@ type transaction struct {
 	BatchID string `json:"batch_id"`
 	// Reverting lists the positions of the files being reverted in that batch.
 	Reverting []int `json:"reverting,omitempty"`
+	// CreatedDirs are the directories these moves create, outermost first.
+	CreatedDirs []string `json:"created_dirs,omitempty"`
 }
 
 const (
@@ -51,15 +58,25 @@ const (
 type Manager struct {
 	journalPath string
 	rename      func(string, string) error
+	volume      func(string) (uint64, error)
 }
 
 func NewManager(journalPath string) *Manager {
-	return &Manager{journalPath: journalPath, rename: os.Rename}
+	return &Manager{journalPath: journalPath, rename: os.Rename, volume: volumeID}
 }
 
 func (manager *Manager) HasPendingRecovery() bool {
 	stored, err := manager.load()
 	return err == nil && stored.Pending != nil
+}
+
+// Check reports why Apply would refuse operations, without changing anything.
+func (manager *Manager) Check(operations []Operation) error {
+	if manager.HasPendingRecovery() {
+		return ErrPendingRecovery
+	}
+	_, _, err := manager.prepare(operations)
+	return err
 }
 
 // Apply renames every operation or none of them, and records the batch in the
@@ -73,7 +90,7 @@ func (manager *Manager) Apply(operations []Operation) error {
 	if stored.Pending != nil {
 		return ErrPendingRecovery
 	}
-	ops, err := prepare(operations)
+	ops, directories, err := manager.prepare(operations)
 	if err != nil {
 		return err
 	}
@@ -84,7 +101,9 @@ func (manager *Manager) Apply(operations []Operation) error {
 	if err != nil {
 		return err
 	}
-	stored.Pending = &transaction{Mode: modeApply, CreatedAt: time.Now().UTC(), Ops: ops, BatchID: id}
+	stored.Pending = &transaction{
+		Mode: modeApply, CreatedAt: time.Now().UTC(), Ops: ops, BatchID: id, CreatedDirs: directories,
+	}
 	return manager.run(stored)
 }
 
@@ -124,6 +143,7 @@ func (manager *Manager) abort(stored history) error {
 	if err := manager.rollback(stored); err != nil {
 		return err
 	}
+	removeEmptyDirectories(stored.Pending.CreatedDirs)
 	stored.Pending = nil
 	if err := manager.save(stored); err != nil {
 		return fmt.Errorf("clear rename journal: %w", err)
@@ -131,9 +151,12 @@ func (manager *Manager) abort(stored history) error {
 	return nil
 }
 
-func prepare(operations []Operation) ([]journalOperation, error) {
-	if err := preflight(operations); err != nil {
-		return nil, err
+// prepare validates operations and returns the moves they need, with the
+// directories to create for them.
+func (manager *Manager) prepare(operations []Operation) ([]journalOperation, []string, error) {
+	directories, err := manager.preflight(operations)
+	if err != nil {
+		return nil, nil, err
 	}
 	var ops []journalOperation
 	for _, operation := range operations {
@@ -145,46 +168,64 @@ func prepare(operations []Operation) ([]journalOperation, error) {
 		}
 		temp, err := temporaryPath(filepath.Dir(from))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ops = append(ops, journalOperation{From: from, Temp: temp, To: to})
 	}
-	return ops, nil
+	return ops, directories, nil
 }
 
-func preflight(operations []Operation) error {
+// preflight validates the whole batch and returns the directories it needs
+// created, outermost first.
+func (manager *Manager) preflight(operations []Operation) ([]string, error) {
 	sources := make(map[string]string, len(operations))
 	destinations := make(map[string]string, len(operations))
+	var directories []string
+	planned := make(map[string]bool)
 
 	for _, operation := range operations {
 		from, err := filepath.Abs(operation.From)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		to, err := filepath.Abs(operation.To)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if !samePath(filepath.Dir(from), filepath.Dir(to)) {
-			return fmt.Errorf("destination must stay in the source directory: %s", to)
+		moves := !samePath(filepath.Dir(from), filepath.Dir(to))
+		if moves && operation.Root == "" && !operation.restore {
+			return nil, fmt.Errorf("destination must stay in the source directory: %s", to)
 		}
 		info, err := os.Stat(from)
 		if err != nil {
-			return fmt.Errorf("source %s: %w", from, err)
+			return nil, fmt.Errorf("source %s: %w", from, err)
 		}
 		if info.IsDir() {
-			return fmt.Errorf("source is a directory: %s", from)
+			return nil, fmt.Errorf("source is a directory: %s", from)
+		}
+		// An unchanged path is skipped, so it needs no checks of its folder.
+		if from != to && (moves || operation.Root != "") {
+			missing, err := manager.checkMove(from, to, operation)
+			if err != nil {
+				return nil, err
+			}
+			for _, directory := range missing {
+				if key := pathKey(directory); !planned[key] {
+					planned[key] = true
+					directories = append(directories, directory)
+				}
+			}
 		}
 
 		sourceKey := pathKey(from)
 		if previous, exists := sources[sourceKey]; exists {
-			return fmt.Errorf("duplicate source paths: %s and %s", previous, from)
+			return nil, fmt.Errorf("duplicate source paths: %s and %s", previous, from)
 		}
 		sources[sourceKey] = from
 
 		destinationKey := pathKey(to)
 		if previous, exists := destinations[destinationKey]; exists {
-			return fmt.Errorf("duplicate destination paths: %s and %s", previous, to)
+			return nil, fmt.Errorf("duplicate destination paths: %s and %s", previous, to)
 		}
 		destinations[destinationKey] = to
 	}
@@ -194,15 +235,19 @@ func preflight(operations []Operation) error {
 			continue
 		}
 		if _, err := os.Stat(destination); err == nil {
-			return fmt.Errorf("destination already exists: %s", destination)
+			return nil, fmt.Errorf("destination already exists: %s", destination)
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("check destination %s: %w", destination, err)
+			return nil, fmt.Errorf("check destination %s: %w", destination, err)
 		}
 	}
-	return nil
+	return directories, nil
 }
 
 func (manager *Manager) execute(stored history) error {
+	// The journal already lists them, so recovery removes what was created.
+	if err := createDirectories(stored.Pending.CreatedDirs); err != nil {
+		return errors.Join(err, manager.abort(stored))
+	}
 	for _, operation := range stored.Pending.Ops {
 		if err := manager.rename(operation.From, operation.Temp); err != nil {
 			return errors.Join(fmt.Errorf("stage %s: %w", operation.From, err), manager.abort(stored))
@@ -216,6 +261,10 @@ func (manager *Manager) execute(stored history) error {
 		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.abort(stored))
 	}
 	for _, operation := range stored.Pending.Ops {
+		// Every source is staged, so whatever is there now appeared meanwhile.
+		if exists(operation.To) {
+			return errors.Join(fmt.Errorf("destination already exists: %s", operation.To), manager.abort(stored))
+		}
 		if err := manager.rename(operation.Temp, operation.To); err != nil {
 			return errors.Join(fmt.Errorf("rename %s: %w", operation.From, err), manager.abort(stored))
 		}
@@ -246,6 +295,10 @@ func (manager *Manager) rollback(stored history) error {
 	placed := slices.ContainsFunc(ops, func(operation journalOperation) bool { return operation.Placed })
 	for _, operation := range ops {
 		if operation.Placed && !exists(operation.Temp) && exists(operation.To) {
+			// A source folder emptied by a move may have been removed since.
+			if err := os.MkdirAll(filepath.Dir(operation.Temp), 0o755); err != nil {
+				rollbackErrors = append(rollbackErrors, err)
+			}
 			move(operation.To, operation.Temp)
 		}
 	}
