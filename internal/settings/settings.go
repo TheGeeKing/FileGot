@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -39,6 +40,8 @@ type Settings struct {
 	EpisodePattern         string
 	MovieTemplate          string
 	EpisodeTemplate        string
+	MovieLibrary           string
+	TVLibrary              string
 	ScanSubfolders         bool
 	AutoMatch              bool
 	IncludeSpecials        bool
@@ -113,6 +116,8 @@ func (store *Store) Load() Settings {
 		EpisodePattern:         prefs.StringWithFallback("naming.episode", defaults.EpisodePattern),
 		MovieTemplate:          prefs.StringWithFallback("naming.advanced.movie", defaults.MovieTemplate),
 		EpisodeTemplate:        prefs.StringWithFallback("naming.advanced.episode", defaults.EpisodeTemplate),
+		MovieLibrary:           prefs.String("library.movie"),
+		TVLibrary:              prefs.String("library.tv"),
 		ScanSubfolders:         prefs.BoolWithFallback("behavior.scan_subfolders", defaults.ScanSubfolders),
 		AutoMatch:              prefs.BoolWithFallback("behavior.auto_match", defaults.AutoMatch),
 		IncludeSpecials:        prefs.BoolWithFallback("behavior.include_specials", defaults.IncludeSpecials),
@@ -155,6 +160,11 @@ func (store *Store) Validate(value Settings) error {
 	if !languagePattern.MatchString(value.Language) {
 		return fmt.Errorf("language must be an IETF locale such as en-US")
 	}
+	for _, kind := range []media.Kind{media.Movie, media.Episode} {
+		if root := value.LibraryRoot(kind); root != "" && !filepath.IsAbs(root) {
+			return fmt.Errorf("library folders must be absolute paths, such as D:\\Movies")
+		}
+	}
 	switch value.NamingMode {
 	case NamingSimple:
 		if err := media.ValidatePattern(media.Movie, value.MoviePattern); err != nil {
@@ -186,6 +196,8 @@ func (store *Store) Save(value Settings) error {
 	prefs.SetString("naming.episode", value.EpisodePattern)
 	prefs.SetString("naming.advanced.movie", value.MovieTemplate)
 	prefs.SetString("naming.advanced.episode", value.EpisodeTemplate)
+	prefs.SetString("library.movie", value.LibraryRoot(media.Movie))
+	prefs.SetString("library.tv", value.LibraryRoot(media.Episode))
 	prefs.SetBool("behavior.scan_subfolders", value.ScanSubfolders)
 	prefs.SetBool("behavior.auto_match", value.AutoMatch)
 	prefs.SetBool("behavior.include_specials", value.IncludeSpecials)
@@ -228,6 +240,18 @@ func (store *Store) SkippedVersion() string {
 
 func (store *Store) SetSkippedVersion(version string) {
 	store.preferences.SetString("update.skipped_version", version)
+}
+
+// LibraryRoot is the folder that media of kind is organized into. A blank one
+// disables organization for that kind.
+func (value Settings) LibraryRoot(kind media.Kind) string {
+	switch kind {
+	case media.Movie:
+		return strings.TrimSpace(value.MovieLibrary)
+	case media.Episode:
+		return strings.TrimSpace(value.TVLibrary)
+	}
+	return ""
 }
 
 func (value Settings) FormatName(originalPath string, candidate media.Candidate) (string, error) {

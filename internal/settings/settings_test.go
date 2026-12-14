@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"path/filepath"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
@@ -19,6 +20,8 @@ func TestStoreRoundTrip(t *testing.T) {
 	value.MoviePattern = "{title}.{year}"
 	value.MediaInfoExecutable = `C:\Tools\MediaInfo.exe`
 	value.IncludeSpecials = false
+	value.MovieLibrary = filepath.Join(t.TempDir(), "Movies")
+	value.TVLibrary = filepath.Join(t.TempDir(), "TV")
 	value.SortMatchedByStatus = true
 	value.WriteEmbeddedMetadata = true
 	if err := store.Save(value); err != nil {
@@ -44,6 +47,11 @@ func TestValidation(t *testing.T) {
 		t.Fatal("empty token should fail validation")
 	}
 	value.TMDBToken = "token"
+	value.TVLibrary = "relative/TV"
+	if err := store.Validate(value); err == nil {
+		t.Fatal("relative library folder should fail validation")
+	}
+	value.TVLibrary = ""
 	value.Language = "english"
 	if err := store.Validate(value); err == nil {
 		t.Fatal("invalid locale should fail validation")
