@@ -303,7 +303,7 @@ func (manager *Manager) rollback(stored history) error {
 		}
 	}
 	journalErr := manager.recordPlaced(stored, func(operation journalOperation) bool {
-		return operation.Placed && !exists(operation.Temp) && exists(operation.To)
+		return operation.Placed && !exists(operation.Temp) && (exists(operation.To) || unreachable(operation))
 	})
 	// If the saved journal still says that the files are placed, a later recovery
 	// would take a restored file for the one placed under the same name. Staged
@@ -313,6 +313,11 @@ func (manager *Manager) rollback(stored history) error {
 	}
 	for _, operation := range ops {
 		if !exists(operation.Temp) {
+			if unreachable(operation) {
+				rollbackErrors = append(rollbackErrors, fmt.Errorf(
+					"%s is not available; reconnect its drive and recover again, or give up on it and the history by deleting %s",
+					filepath.Dir(operation.From), manager.journalPath))
+			}
 			continue
 		}
 		if exists(operation.From) {
@@ -341,6 +346,14 @@ func sharesNames(ops []journalOperation) bool {
 		}
 	}
 	return false
+}
+
+// unreachable reports whether a file that is nowhere to be found may still exist,
+// because its folders are gone too, as when a drive is disconnected. A missing
+// file in a folder that is there was deleted.
+func unreachable(operation journalOperation) bool {
+	return !exists(operation.From) && !exists(operation.To) &&
+		!exists(filepath.Dir(operation.From)) && !exists(filepath.Dir(operation.To))
 }
 
 // inferPlaced fills in Placed for a journal that did not record it. Every file

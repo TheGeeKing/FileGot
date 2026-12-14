@@ -314,3 +314,62 @@ func TestVolumeIDMatchesWithinOneFilesystem(t *testing.T) {
 		t.Fatalf("volumeID = %d, %v and %d, %v", outer, outerErr, inner, innerErr)
 	}
 }
+
+// A drive that disappears mid-batch fails every rename, and recovery must wait
+// for it instead of forgetting the names of the staged files.
+func TestUnavailableFolderKeepsRecoveryPending(t *testing.T) {
+	base, operations := libraryFixture(t)
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	offline := base + "-offline"
+	realRename, calls := manager.rename, 0
+	manager.rename = func(from, to string) error {
+		calls++
+		if calls == 4 {
+			if err := os.Rename(base, offline); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return realRename(from, to)
+	}
+	if err := manager.Apply(operations); err == nil {
+		t.Fatal("losing the drive should be returned")
+	}
+	if !manager.HasPendingRecovery() {
+		t.Fatal("the journal was dropped while the files were unreachable")
+	}
+	if err := manager.Recover(); err == nil || !manager.HasPendingRecovery() {
+		t.Fatalf("recovery without the drive = %v, want it to stay pending", err)
+	}
+
+	if err := os.Rename(offline, base); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	assertTree(t, base, downloaded)
+}
+
+// Deleting a file after an interruption must not block FileGot for good.
+func TestRecoverSettlesDeletedFile(t *testing.T) {
+	base, operations := libraryFixture(t)
+	crashed := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	crashAfter(crashed, 2)
+	if err := crashed.Apply(operations); err == nil {
+		t.Fatal("crash should be returned")
+	}
+	stored, err := crashed.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(stored.Pending.Ops[0].Temp); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewManager(crashed.journalPath)
+	if err := restarted.Recover(); err != nil || restarted.HasPendingRecovery() {
+		t.Fatalf("recovery = %v", err)
+	}
+	want := maps.Clone(downloaded)
+	delete(want, "downloads/e1.mkv")
+	assertTree(t, base, want)
+}
