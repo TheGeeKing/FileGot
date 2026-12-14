@@ -78,14 +78,21 @@ func checkRoot(root, to string) error {
 	return nil
 }
 
-// createDirectories creates what a journal lists, outermost first.
-func createDirectories(directories []string) error {
+// createDirectories creates what a journal lists, outermost first. It returns
+// those it created: one that appeared since the preflight is not ours to remove.
+func createDirectories(directories []string) ([]string, error) {
+	var created []string
 	for _, directory := range directories {
-		if err := os.Mkdir(directory, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("create folder %s: %w", directory, err)
+		err := os.Mkdir(directory, 0o755)
+		if errors.Is(err, os.ErrExist) {
+			continue
 		}
+		if err != nil {
+			return created, fmt.Errorf("create folder %s: %w", directory, err)
+		}
+		created = append(created, directory)
 	}
-	return nil
+	return created, nil
 }
 
 // removeEmptyDirectories removes, innermost first, the listed directories that

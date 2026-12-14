@@ -374,6 +374,28 @@ func TestRecoverSettlesDeletedFile(t *testing.T) {
 	assertTree(t, base, want)
 }
 
+func TestFolderCreatedBySomeoneElseIsKept(t *testing.T) {
+	base, operations := libraryFixture(t)
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	ops, directories, err := manager.prepare(operations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It appears between the preflight and the moves.
+	if err := os.Mkdir(filepath.Join(base, "TV", "Show (2020)"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manager.rename = func(string, string) error { return errors.New("forced failure") }
+	if err := manager.execute(history{
+		Pending: &transaction{Mode: modeApply, Ops: ops, CreatedDirs: directories},
+	}); err == nil {
+		t.Fatal("forced failure should be returned")
+	}
+	want := maps.Clone(downloaded)
+	want["TV/Show (2020)"] = "/"
+	assertTree(t, base, want)
+}
+
 func symlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {

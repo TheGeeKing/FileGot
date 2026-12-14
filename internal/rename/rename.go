@@ -246,7 +246,9 @@ func (manager *Manager) preflight(operations []Operation) ([]string, error) {
 
 func (manager *Manager) execute(stored history) error {
 	// The journal already lists them, so recovery removes what was created.
-	if err := createDirectories(stored.Pending.CreatedDirs); err != nil {
+	created, err := createDirectories(stored.Pending.CreatedDirs)
+	stored.Pending.CreatedDirs = created
+	if err != nil {
 		return errors.Join(err, manager.abort(stored))
 	}
 	for _, operation := range stored.Pending.Ops {
