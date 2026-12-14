@@ -53,7 +53,8 @@ func AllWriteFields() WriteFields {
 }
 
 func (values Values) Filtered(fields WriteFields) Values {
-	filtered := Values{IsEpisode: values.IsEpisode}
+	// Season 0 means specials, so no season has to be negative.
+	filtered := Values{IsEpisode: values.IsEpisode, Season: -1}
 	if fields.Title {
 		filtered.Title = values.Title
 	}
@@ -137,7 +138,6 @@ func Supported(path string) bool {
 		return false
 	}
 }
-
 
 func (writer *Writer) Differs(path string, values Values) (bool, error) {
 	if strings.EqualFold(filepath.Ext(path), ".mkv") {

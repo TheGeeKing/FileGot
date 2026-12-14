@@ -128,3 +128,23 @@ func TestRunToolTimesOutHungCommands(t *testing.T) {
 		t.Fatalf("err = %v, want deadline exceeded", err)
 	}
 }
+
+func TestSeasonIsNotWrittenWithoutSeriesInfo(t *testing.T) {
+	fields := AllWriteFields()
+	fields.SeriesInfo = false
+	values := Values{Title: "Pilot", Series: "Show", Season: 3, Episode: 4, IsEpisode: true}.Filtered(fields)
+
+	for _, entry := range ffmpegMetadataEntries(values) {
+		if entry.key == "season_number" && entry.value != "" {
+			t.Errorf("MP4 season_number = %q, want none", entry.value)
+		}
+	}
+	if season := expectedMatroskaTags(values)["60:PART_NUMBER"]; season != "" {
+		t.Errorf("expected MKV season = %q, want none", season)
+	}
+	tags := matroskaTags{}
+	mergeMatroskaTags(&tags, values)
+	if season, found := matroskaTagMap(tags)["60:PART_NUMBER"]; found {
+		t.Errorf("MKV season = %q, want none", season)
+	}
+}
