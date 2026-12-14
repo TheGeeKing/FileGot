@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -97,7 +98,7 @@ func (manager *Manager) run(stored history) error {
 	}
 	if err := manager.save(stored.committed(time.Now().UTC())); err != nil {
 		return errors.Join(
-			fmt.Errorf("history could not be saved; the files were put back: %w", err),
+			fmt.Errorf("history could not be saved, so the rename is rolled back: %w", err),
 			manager.abort(stored),
 		)
 	}
@@ -208,6 +209,10 @@ func (manager *Manager) execute(stored history) error {
 		}
 	}
 	if err := manager.recordPlaced(stored, func(journalOperation) bool { return true }); err != nil {
+		// The saved journal still says otherwise, and rollback relies on it.
+		for index := range stored.Pending.Ops {
+			stored.Pending.Ops[index].Placed = false
+		}
 		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.abort(stored))
 	}
 	for _, operation := range stored.Pending.Ops {
@@ -238,16 +243,21 @@ func (manager *Manager) rollback(stored history) error {
 			rollbackErrors = append(rollbackErrors, fmt.Errorf("%s -> %s: %w", from, to, err))
 		}
 	}
+	placed := slices.ContainsFunc(ops, func(operation journalOperation) bool { return operation.Placed })
 	for _, operation := range ops {
 		if operation.Placed && !exists(operation.Temp) && exists(operation.To) {
 			move(operation.To, operation.Temp)
 		}
 	}
-	// The files can be restored even if this is not saved, so that only matters
-	// when some are left for later.
 	journalErr := manager.recordPlaced(stored, func(operation journalOperation) bool {
 		return operation.Placed && !exists(operation.Temp) && exists(operation.To)
 	})
+	// If the saved journal still says that the files are placed, a later recovery
+	// would take a restored file for the one placed under the same name. Staged
+	// files are safe to leave for it.
+	if journalErr != nil && placed && sharesNames(ops) {
+		return fmt.Errorf("rollback incomplete: %w", errors.Join(append(rollbackErrors, journalErr)...))
+	}
 	for _, operation := range ops {
 		if !exists(operation.Temp) {
 			continue
@@ -263,6 +273,21 @@ func (manager *Manager) rollback(stored history) error {
 		return fmt.Errorf("rollback incomplete: %w", errors.Join(append(rollbackErrors, journalErr)...))
 	}
 	return nil
+}
+
+// sharesNames reports whether an operation gives a file the name that another
+// one takes away.
+func sharesNames(ops []journalOperation) bool {
+	sources := make(map[string]int, len(ops))
+	for index, operation := range ops {
+		sources[pathKey(operation.From)] = index
+	}
+	for index, operation := range ops {
+		if source, shared := sources[pathKey(operation.To)]; shared && source != index {
+			return true
+		}
+	}
+	return false
 }
 
 // inferPlaced fills in Placed for a journal that did not record it. Every file

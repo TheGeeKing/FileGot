@@ -2,6 +2,7 @@ package rename
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -276,4 +277,56 @@ func TestUnreadableHistoryIsNotReplaced(t *testing.T) {
 		t.Fatalf("history was replaced: %s", content)
 	}
 	assertFiles(t, root, map[string]string{"old.mkv": "movie"})
+}
+
+// failSaves makes every journal write fail until the returned function is called.
+func failSaves(t *testing.T, manager *Manager) func() {
+	t.Helper()
+	blocker := manager.journalPath + ".tmp"
+	if err := os.Mkdir(blocker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.Remove(blocker); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestUnsavedRollbackStaysRecoverable(t *testing.T) {
+	// The journal becomes unwritable during one of the four renames. If that
+	// rename still succeeds, the next thing to fail is saving the journal.
+	for failing := 1; failing <= 4; failing++ {
+		for _, renameFails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("rename %d, fails %v", failing, renameFails), func(t *testing.T) {
+				root := t.TempDir()
+				operations := shiftedEpisodes(t, root)
+				manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+				realRename, calls := manager.rename, 0
+				var restore func()
+				manager.rename = func(from, to string) error {
+					calls++
+					if calls == failing {
+						restore = failSaves(t, manager)
+						if renameFails {
+							return errors.New("forced failure")
+						}
+					}
+					return realRename(from, to)
+				}
+				if err := manager.Apply(operations); err == nil {
+					t.Fatal("failure should be returned")
+				}
+				restore()
+
+				restarted := NewManager(manager.journalPath)
+				if restarted.HasPendingRecovery() {
+					if err := restarted.Recover(); err != nil {
+						t.Error(err)
+					}
+				}
+				assertFiles(t, root, map[string]string{"E01.mkv": "first", "E02.mkv": "second"})
+			})
+		}
+	}
 }
