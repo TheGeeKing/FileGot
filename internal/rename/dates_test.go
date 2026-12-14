@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -211,6 +212,19 @@ func TestRecoverUndoInterruptedWhileRestoringDates(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertModified(t, from, originalDate)
+}
+
+func TestUndoReportsEveryDateItCouldNotRestore(t *testing.T) {
+	previous := fileDates{PreviousModified: originalDate, PreviousCreated: &releaseDate}
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	manager.setTimes = func(string, time.Time, time.Time) error { return errors.New("forced failure") }
+
+	err := manager.restoreDates([]journalOperation{{To: "old.mkv", Dates: &previous}})
+	for _, date := range []time.Time{originalDate, releaseDate} {
+		if err == nil || !strings.Contains(err.Error(), date.Format(time.RFC3339)) {
+			t.Errorf("restoreDates() = %v, want it to mention %v", err, date)
+		}
+	}
 }
 
 func TestDatesBeforeTheEpoch(t *testing.T) {

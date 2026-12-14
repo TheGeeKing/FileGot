@@ -82,8 +82,12 @@ func (manager *Manager) restoreDates(operations []journalOperation) error {
 			created = *operation.Dates.PreviousCreated
 		}
 		if err := manager.setTimes(operation.To, operation.Dates.PreviousModified, created); err != nil {
-			failures = append(failures, fmt.Errorf("%s was modified on %s: %w",
-				operation.To, operation.Dates.PreviousModified.Format(time.RFC3339), err))
+			// The journal is cleared after this, so the message has to keep both.
+			previous := "modified on " + operation.Dates.PreviousModified.Format(time.RFC3339)
+			if !created.IsZero() {
+				previous += " and created on " + created.Format(time.RFC3339)
+			}
+			failures = append(failures, fmt.Errorf("%s was %s: %w", operation.To, previous, err))
 		}
 	}
 	if len(failures) > 0 {
