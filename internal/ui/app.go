@@ -87,6 +87,7 @@ type Application struct {
 	alignButton        *widget.Button
 	mediaDetailsButton *widget.Button
 	renameButton       *widget.Button
+	organizeButton     *widget.Button
 	metadataButton     *widget.Button
 	historyButton      *widget.Button
 }
@@ -96,7 +97,7 @@ func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Applicat
 		app: app, window: app.NewWindow("FileGot"), settings: store, renamer: renamer,
 		metadataWriter: metadata.NewWriter(), updates: update.NewClient(),
 		executable: currentExecutable,
-		selected: -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
+		selected:   -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
 	}
 	application.build()
 	return application
@@ -223,6 +224,7 @@ func (application *Application) build() {
 	application.mediaDetailsButton = widget.NewButtonWithIcon("Media Details", theme.InfoIcon(), application.showMediaDetails)
 	application.renameButton = widget.NewButtonWithIcon("Rename", theme.ConfirmIcon(), application.confirmRename)
 	application.renameButton.Importance = widget.HighImportance
+	application.organizeButton = widget.NewButtonWithIcon("Organize", theme.FolderIcon(), application.confirmOrganize)
 	application.metadataButton = widget.NewButtonWithIcon("Write Metadata", theme.DocumentSaveIcon(), application.writeMetadata)
 	application.historyButton = widget.NewButtonWithIcon("History", theme.HistoryIcon(), application.showHistory)
 	showSettings := func() {
@@ -256,6 +258,7 @@ func (application *Application) build() {
 		application.alignButton,
 		application.mediaDetailsButton,
 		application.renameButton,
+		application.organizeButton,
 		application.metadataButton,
 		widget.NewSeparator(),
 		application.historyButton,
@@ -1952,9 +1955,19 @@ func (application *Application) applyRename() {
 		application.refresh()
 		return
 	}
+	application.applyOperations(operations, renameWording)
+}
+
+// operationWording names a batch of file operations in the status line.
+type operationWording struct{ progress, done, failed string }
+
+var renameWording = operationWording{"Renaming files…", "Renamed", "Rename"}
+
+// applyOperations renames or moves files and then writes their embedded metadata.
+func (application *Application) applyOperations(operations []rename.Operation, wording operationWording) {
 	pendingMetadata := application.metadataBeforeRename(operations)
 	application.busy = true
-	application.setStatus("Renaming files…")
+	application.setStatus(wording.progress)
 	application.updateButtons()
 	go func() {
 		err := application.renamer.Apply(operations)
@@ -1979,21 +1992,21 @@ func (application *Application) applyRename() {
 						application.files[index].Message = err.Error()
 					}
 				}
-				application.setStatus("Rename failed; FileGot attempted to restore original names.")
+				application.setStatus(wording.failed + " failed; FileGot attempted to restore the original files.")
 			} else {
 				application.files = filesAfterSuccessfulRename(application.files, operations, metadataFailures)
 				application.clearSelection()
-				status := fmt.Sprintf("Renamed %d file(s). History can revert them.", len(operations))
+				status := fmt.Sprintf("%s %d file(s). History can revert them.", wording.done, len(operations))
 				if len(writeErrors) > 0 {
 					dialog.ShowError(errors.Join(writeErrors...), application.window)
 					status = fmt.Sprintf(
-						"Renamed %d file(s); metadata writing had errors. Reverting from History restores names only.",
-						len(operations),
+						"%s %d file(s); metadata writing had errors. Reverting from History restores files, not metadata.",
+						wording.done, len(operations),
 					)
 				} else if len(pendingMetadata) > 0 {
 					status = fmt.Sprintf(
-						"Renamed %d file(s) and wrote metadata. Reverting from History restores names only.",
-						len(operations),
+						"%s %d file(s) and wrote metadata. Reverting from History restores files, not metadata.",
+						wording.done, len(operations),
 					)
 				}
 				application.setStatus(status)
@@ -2325,6 +2338,7 @@ func (application *Application) updateButtons() {
 	setEnabled(application.alignButton, application.canAlignExpectedEpisodes())
 	setEnabled(application.mediaDetailsButton, application.canShowMediaDetails())
 	setEnabled(application.renameButton, application.canRename())
+	setEnabled(application.organizeButton, application.canOrganize())
 	setEnabled(application.metadataButton, !application.busy && len(application.metadataFiles()) > 0)
 	setEnabled(application.historyButton, !application.busy)
 
@@ -2427,16 +2441,18 @@ func (application *Application) canRemove() bool {
 	return !application.busy && application.selected >= 0 && application.selected < len(application.files)
 }
 
-func (application *Application) contextActions() (*fyne.MenuItem, *fyne.MenuItem, *fyne.MenuItem, *fyne.MenuItem) {
+func (application *Application) contextActions() (rename, organize, metadata, review, remove *fyne.MenuItem) {
 	renameItem := fyne.NewMenuItem("Rename", application.confirmRename)
 	renameItem.Disabled = !application.canRename()
+	organizeItem := fyne.NewMenuItem("Organize", application.confirmOrganize)
+	organizeItem.Disabled = !application.canOrganize()
 	metadataItem := fyne.NewMenuItem("Write Metadata", application.writeMetadata)
 	metadataItem.Disabled = application.busy || len(application.metadataFiles()) == 0
 	reviewItem := fyne.NewMenuItem("Review", application.reviewSelected)
 	reviewItem.Disabled = !application.canReview()
 	removeItem := fyne.NewMenuItem("Remove", application.removeSelected)
 	removeItem.Disabled = !application.canRemove()
-	return renameItem, metadataItem, reviewItem, removeItem
+	return renameItem, organizeItem, metadataItem, reviewItem, removeItem
 }
 
 func (application *Application) updateFileArea() {
@@ -2698,7 +2714,7 @@ type fileTable struct {
 	dragging     bool
 	drewRow      bool
 	onDrop       func(int)
-	menu         func() (*fyne.MenuItem, *fyne.MenuItem, *fyne.MenuItem, *fyne.MenuItem)
+	menu         func() (rename, organize, metadata, review, remove *fyne.MenuItem)
 }
 
 func newFileTable(
@@ -2780,9 +2796,9 @@ func (table *fileTable) TappedSecondary(event *fyne.PointEvent) {
 	if table.menu == nil {
 		return
 	}
-	renameItem, metadataItem, reviewItem, removeItem := table.menu()
+	renameItem, organizeItem, metadataItem, reviewItem, removeItem := table.menu()
 	widget.ShowPopUpMenuAtPosition(
-		fyne.NewMenu("", renameItem, metadataItem, reviewItem, fyne.NewMenuItemSeparator(), removeItem),
+		fyne.NewMenu("", renameItem, organizeItem, metadataItem, reviewItem, fyne.NewMenuItemSeparator(), removeItem),
 		fyne.CurrentApp().Driver().CanvasForObject(table),
 		event.AbsolutePosition,
 	)
