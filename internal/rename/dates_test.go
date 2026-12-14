@@ -179,6 +179,50 @@ func TestDateFailureKeepsTheRenameAndDatesTheRest(t *testing.T) {
 	}
 }
 
+func TestRecoverUndoInterruptedWhileRestoringDates(t *testing.T) {
+	root := t.TempDir()
+	from, to := filepath.Join(root, "old.mkv"), filepath.Join(root, "new.mkv")
+	datedFixture(t, from)
+	journalPath := filepath.Join(t.TempDir(), "history.json")
+	manager := NewManager(journalPath)
+	if err := manager.Apply([]Operation{{From: from, To: to, Date: releaseDate, SetCreation: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.ApplyDates(); err != nil {
+		t.Fatal(err)
+	}
+	manager.setTimes = func(path string, modified, created time.Time) error {
+		if err := setFileTimes(path, modified, created); err != nil {
+			t.Error(err)
+		}
+		panic("crashed")
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_ = undoLast(manager)
+	}()
+
+	restarted := NewManager(journalPath)
+	if err := restarted.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	assertModified(t, to, releaseDate)
+	if err := undoLast(restarted); err != nil {
+		t.Fatal(err)
+	}
+	assertModified(t, from, originalDate)
+}
+
+func TestDatesBeforeTheEpoch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.mkv")
+	datedFixture(t, path)
+	want := time.Date(1927, 1, 10, 12, 0, 0, 0, time.UTC)
+	if err := setFileTimes(path, want, want); err != nil {
+		t.Fatal(err)
+	}
+	assertModified(t, path, want)
+}
+
 func TestInterruptedUndoKeepsDates(t *testing.T) {
 	root := t.TempDir()
 	from, to := filepath.Join(root, "old.mkv"), filepath.Join(root, "new.mkv")

@@ -156,11 +156,16 @@ func (manager *Manager) abort(stored history) error {
 		return err
 	}
 	removeEmptyDirectories(stored.Pending.CreatedDirs)
+	// Before the transaction is dropped, so that a crash here is recovered too.
+	var datesErr error
+	if stored.Pending.Mode == modeRevert {
+		datesErr = manager.reapplyDates(stored.Pending.Ops)
+	}
 	stored.Pending = nil
 	if err := manager.save(stored); err != nil {
-		return fmt.Errorf("clear rename journal: %w", err)
+		return errors.Join(fmt.Errorf("clear rename journal: %w", err), datesErr)
 	}
-	return nil
+	return datesErr
 }
 
 // prepare validates operations and returns the moves they need, with the
