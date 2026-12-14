@@ -431,3 +431,35 @@ func TestBrokenLinkAtDestinationIsNotOverwritten(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The temporary directory and /dev/shm are two filesystems on most Linux systems.
+func TestOrganizeRefusesRealOtherFilesystem(t *testing.T) {
+	base, operations := libraryFixture(t)
+	library, err := os.MkdirTemp("/dev/shm", "filegot-")
+	if err != nil {
+		t.Skipf("no second filesystem: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(library) })
+	source, sourceErr := volumeID(base)
+	destination, destinationErr := volumeID(library)
+	if sourceErr != nil || destinationErr != nil {
+		t.Fatal(sourceErr, destinationErr)
+	}
+	if source == destination {
+		t.Skip("no second filesystem")
+	}
+	for index := range operations {
+		operations[index].Root = library
+		operations[index].To = filepath.Join(library, "Show", filepath.Base(operations[index].To))
+	}
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	manager.rename = func(from, _ string) error {
+		t.Errorf("%s was moved", from)
+		return errors.New("moved")
+	}
+	if err := manager.Apply(operations); err == nil {
+		t.Fatal("a move to another filesystem was accepted")
+	}
+	assertTree(t, base, downloaded)
+	assertTree(t, library, map[string]string{})
+}
