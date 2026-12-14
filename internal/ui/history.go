@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -212,10 +213,16 @@ func (application *Application) revertFiles(batch rename.Batch, files []int) {
 			defer application.runQueued()
 			if err != nil {
 				dialog.ShowError(err, application.window)
+			}
+			if err != nil && !errors.Is(err, rename.ErrDatesNotRestored) {
 				application.setStatus("Revert failed.")
 			} else {
 				application.removeReverted(batch, files)
-				application.setStatus(fmt.Sprintf("Reverted %d file(s).", len(files)))
+				status := fmt.Sprintf("Reverted %d file(s).", len(files))
+				if err != nil {
+					status += " Some file dates could not be restored."
+				}
+				application.setStatus(status)
 			}
 			application.refresh()
 		})

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1963,9 +1964,11 @@ type operationWording struct{ progress, done, failed string }
 
 var renameWording = operationWording{"Renaming files…", "Renamed", "Rename"}
 
-// applyOperations renames or moves files and then writes their embedded metadata.
+// applyOperations renames or moves files, then writes their embedded metadata and
+// sets their dates.
 func (application *Application) applyOperations(operations []rename.Operation, wording operationWording) {
 	pendingMetadata := application.metadataBeforeRename(operations)
+	undated := application.addFileDates(operations)
 	application.busy = true
 	application.setStatus(wording.progress)
 	application.updateButtons()
@@ -1973,12 +1976,19 @@ func (application *Application) applyOperations(operations []rename.Operation, w
 		err := application.renamer.Apply(operations)
 		metadataFailures := map[string]error(nil)
 		var writeErrors []error
+		dated, datesErr := 0, error(nil)
 		if err == nil {
 			metadataFailures, writeErrors = applyEmbeddedMetadataAfterRename(
 				application.metadataWriter.WriteInPlace,
 				operations,
 				pendingMetadata,
 			)
+			// Last, because writing metadata changes the modification time.
+			if slices.ContainsFunc(operations, func(operation rename.Operation) bool {
+				return !operation.Date.IsZero()
+			}) {
+				dated, datesErr = application.renamer.ApplyDates()
+			}
 		}
 		fyne.Do(func() {
 			application.busy = false
@@ -1998,16 +2008,19 @@ func (application *Application) applyOperations(operations []rename.Operation, w
 				application.clearSelection()
 				status := fmt.Sprintf("%s %d file(s). History can revert them.", wording.done, len(operations))
 				if len(writeErrors) > 0 {
-					dialog.ShowError(errors.Join(writeErrors...), application.window)
 					status = fmt.Sprintf(
-						"%s %d file(s); metadata writing had errors. Reverting from History restores files, not metadata.",
+						"%s %d file(s); metadata writing had errors. Reverting from History does not remove metadata.",
 						wording.done, len(operations),
 					)
 				} else if len(pendingMetadata) > 0 {
 					status = fmt.Sprintf(
-						"%s %d file(s) and wrote metadata. Reverting from History restores files, not metadata.",
+						"%s %d file(s) and wrote metadata. Reverting from History does not remove metadata.",
 						wording.done, len(operations),
 					)
+				}
+				status += dateSummary(dated, undated, datesErr)
+				if failure := errors.Join(errors.Join(writeErrors...), datesErr); failure != nil {
+					dialog.ShowError(failure, application.window)
 				}
 				application.setStatus(status)
 			}
@@ -2048,6 +2061,61 @@ func (application *Application) renameOperations() []rename.Operation {
 		operations = append(operations, rename.Operation{From: file.Path, To: matcher.Destination(file)})
 	}
 	return operations
+}
+
+// addFileDates dates the operations when that is enabled, and returns how many
+// have no usable date and so keep their timestamps.
+func (application *Application) addFileDates(operations []rename.Operation) int {
+	options := application.settings.Load()
+	if !options.SetFileDates {
+		return 0
+	}
+	undated := 0
+	for index := range operations {
+		var date time.Time
+		for _, file := range application.files {
+			if pathKey(file.Path) == pathKey(operations[index].From) {
+				date = fileDate(file.Candidate)
+				break
+			}
+		}
+		if date.IsZero() {
+			undated++
+			continue
+		}
+		operations[index].Date = date
+		operations[index].SetCreation = options.SetCreationDate
+	}
+	return undated
+}
+
+// fileDate is the air date of an episode or the release date of a movie, and
+// zero without a full valid one. It is taken at local noon, so that the day
+// stays the same in nearby time zones.
+func fileDate(candidate media.Candidate) time.Time {
+	value := candidate.ReleaseDate
+	if candidate.Kind == media.Episode {
+		value = candidate.AirDate
+	}
+	day, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, time.Local)
+}
+
+func dateSummary(dated, undated int, failure error) string {
+	summary := ""
+	if dated > 0 {
+		summary += fmt.Sprintf(" Set the date of %d file(s).", dated)
+	}
+	if undated > 0 {
+		summary += fmt.Sprintf(" Skipped %d without a usable date.", undated)
+	}
+	if failure != nil {
+		summary += " Some file dates could not be set."
+	}
+	return summary
 }
 
 func (application *Application) metadataBeforeRename(operations []rename.Operation) map[string]metadata.Values {
