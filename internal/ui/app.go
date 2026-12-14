@@ -1973,7 +1973,8 @@ func (application *Application) applyRename() {
 			if err != nil {
 				dialog.ShowError(err, application.window)
 				for index := range application.files {
-					if strings.Contains(err.Error(), application.files[index].Path) {
+					// Expected episodes have no path, and every error contains "".
+					if path := application.files[index].Path; path != "" && strings.Contains(err.Error(), path) {
 						application.files[index].Status = media.Error
 						application.files[index].Message = err.Error()
 					}
