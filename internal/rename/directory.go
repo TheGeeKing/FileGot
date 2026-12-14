@@ -18,6 +18,12 @@ func (manager *Manager) checkMove(from, to string, operation Operation) ([]strin
 			return nil, err
 		}
 	}
+	// A relative link would break, and Undo could not read it afterwards.
+	if info, err := os.Lstat(from); err != nil {
+		return nil, fmt.Errorf("source %s: %w", from, err)
+	} else if info.Mode()&os.ModeSymlink != 0 && !samePath(filepath.Dir(from), filepath.Dir(to)) {
+		return nil, fmt.Errorf("symbolic links cannot be moved to another folder: %s", from)
+	}
 	var missing []string
 	existing := filepath.Dir(to)
 	for {

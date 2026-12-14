@@ -234,7 +234,8 @@ func (manager *Manager) preflight(operations []Operation) ([]string, error) {
 		if _, source := sources[key]; source {
 			continue
 		}
-		if _, err := os.Stat(destination); err == nil {
+		// A link whose target is missing would be overwritten too.
+		if _, err := os.Lstat(destination); err == nil {
 			return nil, fmt.Errorf("destination already exists: %s", destination)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("check destination %s: %w", destination, err)
@@ -399,7 +400,8 @@ func samePath(left, right string) bool {
 	return pathKey(left) == pathKey(right)
 }
 
+// exists does not follow links: one whose target is missing still has the name.
 func exists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := os.Lstat(path)
 	return err == nil
 }
