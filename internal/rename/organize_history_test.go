@@ -85,6 +85,58 @@ func TestRevertKeepsFolderMadeAgainByTheUser(t *testing.T) {
 	assertTree(t, base, want)
 }
 
+// One file that cannot go back must not keep the rest of the batch from it.
+func TestInspectFindsFoldersThatCannotBeRestored(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, folder string, manager *Manager){
+		"a file took the folder's name": func(t *testing.T, folder string, _ *Manager) {
+			if err := os.Remove(folder); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, folder, "file")
+		},
+		"the folder is on another filesystem now": func(_ *testing.T, folder string, manager *Manager) {
+			manager.volume = func(directory string) (uint64, error) {
+				if samePath(directory, folder) {
+					return 2, nil
+				}
+				return 1, nil
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, operations := libraryFixture(t)
+			folder := filepath.Join(base, "elsewhere")
+			if err := os.Mkdir(folder, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			moved := filepath.Join(folder, "e2.mkv")
+			if err := os.Rename(operations[1].From, moved); err != nil {
+				t.Fatal(err)
+			}
+			operations[1].From = moved
+			manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+			if err := manager.Apply(operations); err != nil {
+				t.Fatal(err)
+			}
+			id := batchesOf(t, manager)[0].ID
+			spoil(t, folder, manager)
+
+			assertStates(t, manager, id, "eligible", "blocked")
+			before := tree(t, base)
+			if err := manager.Revert(id, []int{0, 1}); err == nil {
+				t.Fatal("the batch was reverted")
+			}
+			assertTree(t, base, before)
+			if err := manager.Revert(id, []int{0}); err != nil {
+				t.Fatal(err)
+			}
+			if !exists(operations[0].From) || !exists(operations[1].To) {
+				t.Fatal("only the first file should be back")
+			}
+		})
+	}
+}
+
 // Files can be organized again from inside a library.
 func TestRevertBatchesThatMoveBetweenLibraryFolders(t *testing.T) {
 	base, operations := libraryFixture(t)

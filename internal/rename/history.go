@@ -64,7 +64,7 @@ func (manager *Manager) Inspect(id string) (Batch, error) {
 	for file := range all {
 		all[file] = file
 	}
-	for file, problem := range stored.problems(index, all) {
+	for file, problem := range manager.problems(stored, index, all) {
 		batch.Files[file].Problem = problem
 	}
 	return batch, nil
@@ -93,7 +93,7 @@ func (manager *Manager) Revert(id string, files []int) error {
 		return errors.New("that file is not in the batch")
 	}
 
-	problems := stored.problems(index, files)
+	problems := manager.problems(stored, index, files)
 	var refused []error
 	operations := make([]Operation, 0, len(files))
 	for _, file := range files {
@@ -123,7 +123,7 @@ func (manager *Manager) Revert(id string, files []int) error {
 
 // problems says why files of the batch at index cannot be reverted together.
 // Files that can are left out.
-func (stored history) problems(index int, files []int) map[int]string {
+func (manager *Manager) problems(stored history, index int, files []int) map[int]string {
 	batch := stored.Batches[index]
 	problems := make(map[int]string)
 	// Whatever is now at a path that a later batch used is that batch's concern:
@@ -162,6 +162,10 @@ func (stored history) problems(index int, files []int) map[int]string {
 			problems[position] = err.Error()
 		case info.IsDir():
 			problems[position] = "the renamed path is now a folder"
+		case !samePath(filepath.Dir(file.From), filepath.Dir(file.To)):
+			if _, err := manager.checkMove(file.To, file.From, Operation{}); err != nil {
+				problems[position] = err.Error()
+			}
 		}
 	}
 	// An original name may be taken by a file that is leaving it too. Refusing
