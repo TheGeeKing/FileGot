@@ -433,7 +433,7 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 		var titles, originalTitles []string
 		for position, number := range numbers {
 			index := slices.IndexFunc(episodes, func(episode tmdb.Episode) bool {
-				return episode.EpisodeNumber == number
+				return number > 0 && episode.EpisodeNumber == number
 			})
 			if index < 0 {
 				setError(&file, fmt.Errorf("TMDB season %d has no episode %d", candidate.Season, number))
