@@ -105,4 +105,12 @@ Organize has the same guarantees, and **History** can revert its files too. It
 only moves files within one filesystem. A revert removes the folders it empties
 only if FileGot created them.
 
+**Settings → Behavior** can also date renamed and organized files from the
+episode air date or movie release date (off by default): the modification date
+and, optionally on Windows, the creation date, set to noon local time. Files
+without a full date are skipped and counted in the status bar, a date that cannot
+be set is reported without reverting the rename, and a revert from **History**
+restores the previous dates. **Write Metadata** on its own does not set dates,
+and running it afterwards changes the modification date again.
+
 This product uses the TMDB API but is not endorsed or certified by TMDB.

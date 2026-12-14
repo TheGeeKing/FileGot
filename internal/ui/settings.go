@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 
 	"fyne.io/fyne/v2"
@@ -191,6 +192,18 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	checkForUpdates.SetChecked(current.CheckForUpdates)
 	writeEmbeddedMetadata := widget.NewCheck("Write embedded metadata to media files", nil)
 	writeEmbeddedMetadata.SetChecked(current.WriteEmbeddedMetadata)
+	setFileDates := widget.NewCheck("Set file dates from release or air date after renaming or organizing", nil)
+	setFileDates.SetChecked(current.SetFileDates)
+	setCreationDate := widget.NewCheck("Also set the creation date", nil)
+	setCreationDate.SetChecked(current.SetCreationDate)
+	setCreationDateEnabled := func() {
+		if setFileDates.Checked && runtime.GOOS == "windows" {
+			setCreationDate.Enable()
+		} else {
+			setCreationDate.Disable()
+		}
+	}
+	setCreationDateEnabled()
 	fields := current.EmbeddedMetadataFields
 	fieldTitle := widget.NewCheck("Title", nil)
 	fieldTitle.SetChecked(fields.Title)
@@ -254,6 +267,8 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 			SortMatchedByStatus:   sortMatchedByStatus.Checked,
 			CheckForUpdates:       checkForUpdates.Checked,
 			WriteEmbeddedMetadata: writeEmbeddedMetadata.Checked,
+			SetFileDates:          setFileDates.Checked,
+			SetCreationDate:       setCreationDate.Checked,
 			EmbeddedMetadataFields: metadata.WriteFields{
 				Title: fieldTitle.Checked, OriginalTitle: fieldOriginalTitle.Checked,
 				Comment: fieldComment.Checked, DateReleased: fieldDateReleased.Checked,
@@ -367,6 +382,11 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		setEmbeddedFieldEnabled(enabled)
 		refreshValidation()
 	}
+	setFileDates.OnChanged = func(bool) {
+		setCreationDateEnabled()
+		refreshValidation()
+	}
+	setCreationDate.OnChanged = func(bool) { refreshValidation() }
 	for _, check := range fieldChecks {
 		check.OnChanged = func(bool) { refreshValidation() }
 	}
@@ -479,7 +499,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		),
 		libraryHelp,
 	))
-	behaviorTab := container.NewTabItem("Behavior", container.NewVBox(
+	behaviorTab := container.NewTabItem("Behavior", container.NewVScroll(container.NewVBox(
 		scanSubfolders,
 		autoMatch,
 		includeSpecials,
@@ -487,9 +507,11 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		ignoreHidden,
 		sortMatchedByStatus,
 		checkForUpdates,
+		setFileDates,
+		container.NewPadded(setCreationDate),
 		writeEmbeddedMetadata,
 		container.NewPadded(embeddedFieldsBox),
-	))
+	)))
 
 	saveButton.OnTapped = func() {
 		if err := store.Save(value()); err != nil {
@@ -528,6 +550,9 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		sortMatchedByStatus.SetChecked(defaults.SortMatchedByStatus)
 		checkForUpdates.SetChecked(defaults.CheckForUpdates)
 		writeEmbeddedMetadata.SetChecked(defaults.WriteEmbeddedMetadata)
+		setFileDates.SetChecked(defaults.SetFileDates)
+		setCreationDate.SetChecked(defaults.SetCreationDate)
+		setCreationDateEnabled()
 		defaultsFields := defaults.EmbeddedMetadataFields
 		fieldTitle.SetChecked(defaultsFields.Title)
 		fieldOriginalTitle.SetChecked(defaultsFields.OriginalTitle)
