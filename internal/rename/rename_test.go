@@ -2,6 +2,8 @@ package rename
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,4 +185,170 @@ func TestRecoverPendingApply(t *testing.T) {
 	if !exists(from) || exists(temp) || manager.HasPendingRecovery() {
 		t.Fatal("pending operation was not recovered")
 	}
+}
+
+// shiftedEpisodes returns two files and the operations that move each one up by
+// one episode, so that the first takes the name the second starts with.
+func shiftedEpisodes(t *testing.T, root string) []Operation {
+	t.Helper()
+	one, two, three := filepath.Join(root, "E01.mkv"), filepath.Join(root, "E02.mkv"), filepath.Join(root, "E03.mkv")
+	writeFile(t, one, "first")
+	writeFile(t, two, "second")
+	return []Operation{{From: one, To: two}, {From: two, To: three}}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertFiles(t *testing.T, root string, want map[string]string) {
+	t.Helper()
+	got := make(map[string]string)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		content, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[entry.Name()] = string(content)
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+}
+
+func TestFailedShiftRestoresEveryFile(t *testing.T) {
+	// Two files take two staging renames, then two to their final names.
+	for failing := 1; failing <= 4; failing++ {
+		t.Run(fmt.Sprintf("rename %d fails", failing), func(t *testing.T) {
+			root := t.TempDir()
+			operations := shiftedEpisodes(t, root)
+			manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+			realRename, calls := manager.rename, 0
+			manager.rename = func(from, to string) error {
+				calls++
+				if calls == failing {
+					return errors.New("forced failure")
+				}
+				return realRename(from, to)
+			}
+
+			if err := manager.Apply(operations); err == nil {
+				t.Fatal("forced failure should be returned")
+			}
+			assertFiles(t, root, map[string]string{"E01.mkv": "first", "E02.mkv": "second"})
+		})
+	}
+}
+
+func TestRecoverShiftInterruptedAtEveryStep(t *testing.T) {
+	for completed := 0; completed <= 4; completed++ {
+		t.Run(fmt.Sprintf("after %d renames", completed), func(t *testing.T) {
+			root := t.TempDir()
+			operations := shiftedEpisodes(t, root)
+			journalPath := filepath.Join(t.TempDir(), "history.json")
+			crashed := NewManager(journalPath)
+			realRename, calls := crashed.rename, 0
+			// Nothing works after the crash, the rollback included.
+			crashed.rename = func(from, to string) error {
+				calls++
+				if calls > completed {
+					return errors.New("crashed")
+				}
+				return realRename(from, to)
+			}
+			if completed == 4 {
+				crashed.rename = func(from, to string) error {
+					calls++
+					if calls == 4 {
+						// The last rename happened but was never reported.
+						_ = realRename(from, to)
+					}
+					if calls >= 4 {
+						return errors.New("crashed")
+					}
+					return realRename(from, to)
+				}
+			}
+			if err := crashed.Apply(operations); err == nil {
+				t.Fatal("crash should be returned")
+			}
+
+			restarted := NewManager(journalPath)
+			if restarted.HasPendingRecovery() {
+				if err := restarted.Recover(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertFiles(t, root, map[string]string{"E01.mkv": "first", "E02.mkv": "second"})
+		})
+	}
+}
+
+func TestRecoverNeverOverwritesAFile(t *testing.T) {
+	root := t.TempDir()
+	from := filepath.Join(root, "old.mkv")
+	writeFile(t, from, "movie")
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	realRename, calls := manager.rename, 0
+	manager.rename = func(from, to string) error {
+		calls++
+		if calls > 1 {
+			return errors.New("crashed")
+		}
+		return realRename(from, to)
+	}
+	if err := manager.Apply([]Operation{{From: from, To: filepath.Join(root, "new.mkv")}}); err == nil {
+		t.Fatal("crash should be returned")
+	}
+	writeFile(t, from, "another movie")
+	manager.rename = realRename
+
+	if err := manager.Recover(); err == nil {
+		t.Fatal("recovery should report the occupied name")
+	}
+	if content, _ := os.ReadFile(from); string(content) != "another movie" {
+		t.Fatalf("recovery overwrote a file with %q", content)
+	}
+	if !manager.HasPendingRecovery() {
+		t.Fatal("incomplete recovery should stay pending")
+	}
+
+	// Once the name is free, recovery completes.
+	if err := os.Remove(from); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, root, map[string]string{"old.mkv": "movie"})
+}
+
+// Version 1 is what FileGot 0.5.0 and earlier leave behind.
+func TestRecoverVersionOneJournal(t *testing.T) {
+	root := t.TempDir()
+	one, two, three := filepath.Join(root, "E01.mkv"), filepath.Join(root, "E02.mkv"), filepath.Join(root, "E03.mkv")
+	temp := filepath.Join(root, "filegot-2.tmp")
+	writeFile(t, two, "first")
+	writeFile(t, temp, "second")
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	if err := manager.writeJournal(journal{
+		Version: 1, State: "pending", Mode: "apply",
+		Ops: []journalOperation{
+			{From: one, Temp: filepath.Join(root, "filegot-1.tmp"), To: two},
+			{From: two, Temp: temp, To: three},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, root, map[string]string{"E01.mkv": "first", "E02.mkv": "second"})
 }
