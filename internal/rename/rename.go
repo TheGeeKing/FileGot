@@ -68,7 +68,7 @@ func (manager *Manager) Apply(operations []Operation) error {
 	stored, err := manager.load()
 	if err != nil {
 		// Writing now would replace a history that cannot be read.
-		return fmt.Errorf("load rename history %s: %w", manager.journalPath, err)
+		return fmt.Errorf("load rename history: %w", err)
 	}
 	if stored.Pending != nil {
 		return ErrPendingRecovery

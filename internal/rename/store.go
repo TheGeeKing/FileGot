@@ -73,7 +73,7 @@ func (manager *Manager) load() (history, error) {
 		Version int `json:"version"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
-		return stored, fmt.Errorf("decode rename journal: %w", err)
+		return stored, fmt.Errorf("decode %s: %w", manager.journalPath, err)
 	}
 	switch header.Version {
 	case historyVersion:
@@ -84,10 +84,10 @@ func (manager *Manager) load() (history, error) {
 			stored = record.history()
 		}
 	default:
-		return stored, fmt.Errorf("unsupported rename journal version %d", header.Version)
+		return stored, fmt.Errorf("%s has unsupported version %d", manager.journalPath, header.Version)
 	}
 	if err != nil {
-		return stored, fmt.Errorf("decode rename journal: %w", err)
+		return stored, fmt.Errorf("decode %s: %w", manager.journalPath, err)
 	}
 	return stored, nil
 }
