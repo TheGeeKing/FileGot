@@ -107,10 +107,12 @@ func TestReadNamingPresetRejects(t *testing.T) {
 	tests := []struct {
 		name, input, want string
 	}{
+		{"empty", "", "unexpected end of JSON input"},
 		{"not JSON", "naming", "not a valid JSON object"},
+		{"syntax error", "{\n  \"schema_version\": 1,\n}", "line 3: invalid character '}'"},
 		{"not an object", "[]", "not a valid JSON object"},
 		{"truncated", valid[:len(valid)/2], "not a valid JSON object"},
-		{"trailing data", valid + "{}", "after the object"},
+		{"trailing data", valid + "{}", "after top-level value"},
 		{"duplicate field", replace(movie, movie+", "+movie), "appears twice"},
 		{"too large", valid + strings.Repeat(" ", maxNamingPresetSize), "larger than"},
 		{"no version", replace(`"schema_version": 1,`, ""), `missing field "schema_version"`},
@@ -126,7 +128,8 @@ func TestReadNamingPresetRejects(t *testing.T) {
 		{"folder", replace("{title} ({year})", "Movies/{title}"), "path separators"},
 		{"absolute path", replace("{title} ({year})", `C:\\{title}`), "path separators"},
 		{"traversal", replace("{title} ({year})", "../{title}"), "path traversal"},
-		{"quoted traversal", replace(`"movie_template": "{n}`, `"movie_template": "{'..\\'}{n}`), "path traversal"},
+		{"folder after a quoted brace", replace(`"movie_template": "{n}`, `"movie_template": "{'{'}/{n}`), "path separators"},
+		{"quoted traversal", replace(`"movie_template": "{n}`, `"movie_template": "{'../'}{n}`), "path traversal"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -136,6 +139,34 @@ func TestReadNamingPresetRejects(t *testing.T) {
 			}
 			if preset != (NamingPreset{}) {
 				t.Fatalf("preset = %#v, want zero on error", preset)
+			}
+		})
+	}
+}
+
+// Separators and dots are ordinary characters inside an expression.
+func TestNamingPresetKeepsExpressionsThatLookLikePaths(t *testing.T) {
+	for _, template := range []string{
+		`{n.replaceAll(/a../, "")}`,
+		`{n.replaceAll("a..\\d", "")}`,
+		`{n.replaceAll("}", "/")}`,
+		`{n.replaceAll("/", "..")}`,
+		`{n}{" $y/x"}`,
+		`{n}..{y}`,
+	} {
+		t.Run(template, func(t *testing.T) {
+			value := Defaults()
+			value.MovieTemplate = template
+			data, err := value.NamingPreset().Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			preset, err := ReadNamingPreset(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if preset.MovieTemplate != template {
+				t.Fatalf("MovieTemplate = %q, want %q", preset.MovieTemplate, template)
 			}
 		})
 	}

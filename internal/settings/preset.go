@@ -144,15 +144,25 @@ func ReadNamingPreset(reader io.Reader) (NamingPreset, error) {
 }
 
 // readPresetFields splits a JSON object into its fields. Unlike json.Unmarshal
-// it keeps names case-sensitive and rejects duplicates and trailing data.
+// it keeps names case-sensitive and rejects duplicates.
 func readPresetFields(data []byte) (map[string]json.RawMessage, error) {
+	// Check the whole syntax first: only Unmarshal says where an error is.
+	var document json.RawMessage
+	if err := json.Unmarshal(data, &document); err != nil {
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) {
+			before := data[:max(syntax.Offset-1, 0)]
+			return nil, fmt.Errorf("line %d: %w", bytes.Count(before, []byte("\n"))+1, err)
+		}
+		return nil, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	opening, err := decoder.Token()
 	if err != nil {
 		return nil, err
 	}
 	if opening != json.Delim('{') {
-		return nil, errors.New("expected {")
+		return nil, errors.New("expected an object in {…}")
 	}
 	fields := map[string]json.RawMessage{}
 	for decoder.More() {
@@ -172,12 +182,6 @@ func readPresetFields(data []byte) (map[string]json.RawMessage, error) {
 			return nil, fmt.Errorf("field %q: %w", name, err)
 		}
 		fields[name] = raw
-	}
-	if _, err := decoder.Token(); err != nil {
-		return nil, err
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return nil, errors.New("unexpected data after the object")
 	}
 	return fields, nil
 }
@@ -225,10 +229,10 @@ func (preset NamingPreset) validate() error {
 		{presetKeyMovieTemplate, preset.MovieTemplate, media.Movie, media.ValidateAdvancedPattern},
 		{presetKeyEpisodeTemplate, preset.EpisodeTemplate, media.Episode, media.ValidateAdvancedPattern},
 	} {
-		if err := rejectPaths(field.pattern); err != nil {
+		if err := field.check(field.kind, field.pattern); err != nil {
 			return fmt.Errorf("%s: %w", field.name, err)
 		}
-		if err := field.check(field.kind, field.pattern); err != nil {
+		if err := rejectPaths(field.pattern); err != nil {
 			return fmt.Errorf("%s: %w", field.name, err)
 		}
 	}
@@ -237,21 +241,50 @@ func (preset NamingPreset) validate() error {
 
 // rejectPaths refuses patterns that try to name a folder. Rendered names are
 // sanitized anyway; this stops such a preset from being accepted at all.
-// Separators inside {…} are allowed because regular expressions use them.
+// Inside {…}, separators are legitimate (regular expressions, text to replace),
+// so only a ".." folder in a quoted string is refused there. The pattern must
+// already be valid: braces, quotes and regular expressions are balanced.
 func rejectPaths(pattern string) error {
-	if strings.Contains(pattern, "../") || strings.Contains(pattern, `..\`) {
-		return errors.New(`path traversal ("../") is not allowed`)
-	}
-	depth := 0
-	for _, character := range pattern {
+	var delimiter byte // the open quote, or / for a regular expression
+	inExpression := false
+	start := 0
+	for index := 0; index < len(pattern); index++ {
+		character := pattern[index]
 		switch {
+		case delimiter != 0:
+			if character == '\\' {
+				index++
+			} else if character == delimiter {
+				if delimiter != '/' && hasParentFolder(pattern[start:index]) {
+					return errPathTraversal
+				}
+				delimiter = 0
+			}
+		case inExpression:
+			switch character {
+			case '"', '\'', '/':
+				delimiter, start = character, index+1
+			case '}':
+				inExpression, start = false, index+1
+			}
 		case character == '{':
-			depth++
-		case character == '}':
-			depth--
-		case depth <= 0 && (character == '/' || character == '\\'):
+			inExpression = true
+		case character == '/' || character == '\\':
+			if pattern[start:index] == ".." {
+				return errPathTraversal
+			}
 			return errors.New(`path separators ("/" and "\") are not allowed: presets name files, not folders`)
 		}
 	}
 	return nil
+}
+
+var errPathTraversal = errors.New(`path traversal ("../") is not allowed`)
+
+func hasParentFolder(text string) bool {
+	folders := strings.FieldsFunc(text, func(character rune) bool {
+		return character == '/' || character == '\\'
+	})
+	// A lone ".." is just text: it needs a separator to be a folder.
+	return strings.ContainsAny(text, `/\`) && slices.Contains(folders, "..")
 }
