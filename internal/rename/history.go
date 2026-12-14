@@ -1,0 +1,200 @@
+package rename
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+// Batch is one completed rename, kept so that its files can be reverted.
+type Batch struct {
+	ID          string    `json:"id"`
+	CompletedAt time.Time `json:"completed_at"`
+	Files       []File    `json:"files"`
+}
+
+// File is one rename of a batch.
+type File struct {
+	// From is the original path and To the one the batch gave the file.
+	From string `json:"from"`
+	To   string `json:"to"`
+	// RevertedAt is when the file was put back at From.
+	RevertedAt *time.Time `json:"reverted_at,omitempty"`
+	// Problem says why the file cannot be reverted now. Only Inspect fills it in.
+	Problem string `json:"-"`
+}
+
+// Eligible reports whether an inspected file can be reverted.
+func (file File) Eligible() bool {
+	return file.RevertedAt == nil && file.Problem == ""
+}
+
+// History returns the completed batches, newest first. It does not look at the
+// files; see Inspect.
+func (manager *Manager) History() ([]Batch, error) {
+	stored, err := manager.load()
+	if err != nil {
+		return nil, fmt.Errorf("load rename history: %w", err)
+	}
+	slices.Reverse(stored.Batches)
+	return stored.Batches, nil
+}
+
+// Inspect returns a batch with each file's current eligibility. A file is
+// eligible if reverting every eligible file together is safe; some, such as
+// swapped names, cannot be reverted on their own.
+func (manager *Manager) Inspect(id string) (Batch, error) {
+	stored, err := manager.load()
+	if err != nil {
+		return Batch{}, fmt.Errorf("load rename history: %w", err)
+	}
+	index := stored.batchIndex(id)
+	if index < 0 {
+		return Batch{}, errors.New("that batch is not in the rename history")
+	}
+	batch := stored.Batches[index]
+	all := make([]int, len(batch.Files))
+	for file := range all {
+		all[file] = file
+	}
+	for file, problem := range stored.problems(index, all) {
+		batch.Files[file].Problem = problem
+	}
+	return batch, nil
+}
+
+// Revert puts the files at the given positions of a batch back under their
+// original names. If any of them cannot safely be reverted, none is.
+func (manager *Manager) Revert(id string, files []int) error {
+	stored, err := manager.load()
+	if err != nil {
+		return fmt.Errorf("load rename history: %w", err)
+	}
+	if stored.Pending != nil {
+		return ErrPendingRecovery
+	}
+	index := stored.batchIndex(id)
+	if index < 0 {
+		return errors.New("that batch is not in the rename history")
+	}
+	batch := stored.Batches[index]
+	files = slices.Compact(slices.Sorted(slices.Values(files)))
+	if len(files) == 0 {
+		return errors.New("no files to revert")
+	}
+	if files[0] < 0 || files[len(files)-1] >= len(batch.Files) {
+		return errors.New("that file is not in the batch")
+	}
+
+	problems := stored.problems(index, files)
+	var refused []error
+	operations := make([]Operation, 0, len(files))
+	for _, file := range files {
+		record := batch.Files[file]
+		if problem := problems[file]; problem != "" {
+			refused = append(refused, fmt.Errorf("%s: %s", filepath.Base(record.To), problem))
+		}
+		operations = append(operations, Operation{From: record.To, To: record.From})
+	}
+	if len(refused) > 0 {
+		return fmt.Errorf("nothing was reverted:\n%w", errors.Join(refused...))
+	}
+	ops, err := prepare(operations)
+	if err != nil {
+		return err
+	}
+	stored.Pending = &transaction{
+		Mode: modeRevert, CreatedAt: time.Now().UTC(), Ops: ops, BatchID: id, Reverting: files,
+	}
+	return manager.run(stored)
+}
+
+// problems says why files of the batch at index cannot be reverted together.
+// Files that can are left out.
+func (stored history) problems(index int, files []int) map[int]string {
+	batch := stored.Batches[index]
+	problems := make(map[int]string)
+	// Whatever is now at a path that a later batch used is that batch's concern:
+	// reverting this one first could move a different file.
+	later := make(map[string]bool)
+	for _, newer := range stored.Batches[index+1:] {
+		for _, file := range newer.Files {
+			if file.RevertedAt == nil {
+				later[pathKey(file.From)] = true
+				later[pathKey(file.To)] = true
+			}
+		}
+	}
+	for _, position := range files {
+		file := batch.Files[position]
+		switch info, err := os.Stat(file.To); {
+		case file.RevertedAt != nil:
+			problems[position] = "already reverted"
+		case later[pathKey(file.To)]:
+			problems[position] = "a later batch renamed this path; revert that batch first"
+		case errors.Is(err, fs.ErrNotExist):
+			problems[position] = "the renamed file is missing"
+		case err != nil:
+			problems[position] = err.Error()
+		case info.IsDir():
+			problems[position] = "the renamed path is now a folder"
+		}
+	}
+	// An original name may be taken by a file that is leaving it too. Refusing
+	// that file can in turn block another, hence the repetition.
+	for changed := true; changed; {
+		changed = false
+		leaving := make(map[string]bool)
+		for _, position := range files {
+			if problems[position] == "" {
+				leaving[pathKey(batch.Files[position].To)] = true
+			}
+		}
+		for _, position := range files {
+			file := batch.Files[position]
+			if problems[position] != "" || leaving[pathKey(file.From)] {
+				continue
+			}
+			if _, err := os.Lstat(file.From); err == nil {
+				problems[position] = "the original name is taken: " + filepath.Base(file.From)
+				changed = true
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				problems[position] = err.Error()
+				changed = true
+			}
+		}
+	}
+	return problems
+}
+
+// HasUndo reports whether the newest batch still has files to revert.
+func (manager *Manager) HasUndo() bool {
+	_, files := manager.newest()
+	return len(files) > 0
+}
+
+// Undo reverts what is left of the newest batch.
+func (manager *Manager) Undo() error {
+	id, files := manager.newest()
+	if len(files) == 0 {
+		return errors.New("there is no completed rename to undo")
+	}
+	return manager.Revert(id, files)
+}
+
+func (manager *Manager) newest() (id string, files []int) {
+	batches, err := manager.History()
+	if err != nil || len(batches) == 0 {
+		return "", nil
+	}
+	for index, file := range batches[0].Files {
+		if file.RevertedAt == nil {
+			files = append(files, index)
+		}
+	}
+	return batches[0].ID, files
+}

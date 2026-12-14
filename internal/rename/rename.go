@@ -3,7 +3,6 @@ package rename
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,12 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-)
-
-const (
-	journalVersion = 2
-	// untrackedVersion journals do not record Placed.
-	untrackedVersion = 1
 )
 
 // ErrPendingRecovery reports that an interrupted rename has to be recovered
@@ -37,13 +30,22 @@ type journalOperation struct {
 	Placed bool `json:"placed,omitempty"`
 }
 
-type journal struct {
-	Version   int                `json:"version"`
-	State     string             `json:"state"`
+// transaction is the batch of moves in progress. It is dropped once the moves
+// are either recorded in the history or rolled back.
+type transaction struct {
 	Mode      string             `json:"mode"`
 	CreatedAt time.Time          `json:"created_at"`
 	Ops       []journalOperation `json:"operations"`
+	// BatchID is the batch being recorded or reverted.
+	BatchID string `json:"batch_id"`
+	// Reverting lists the positions of the files being reverted in that batch.
+	Reverting []int `json:"reverting,omitempty"`
 }
+
+const (
+	modeApply  = "apply"
+	modeRevert = "revert"
+)
 
 type Manager struct {
 	journalPath string
@@ -54,110 +56,85 @@ func NewManager(journalPath string) *Manager {
 	return &Manager{journalPath: journalPath, rename: os.Rename}
 }
 
-func (manager *Manager) HasUndo() bool {
-	record, err := manager.readJournal()
-	return err == nil && record.State == "applied" && record.Mode == "apply"
-}
-
 func (manager *Manager) HasPendingRecovery() bool {
-	record, err := manager.readJournal()
-	return err == nil && record.State == "pending"
+	stored, err := manager.load()
+	return err == nil && stored.Pending != nil
 }
 
+// Apply renames every operation or none of them, and records the batch in the
+// history.
 func (manager *Manager) Apply(operations []Operation) error {
-	if manager.HasPendingRecovery() {
+	stored, err := manager.load()
+	if err != nil {
+		// Writing now would replace a history that cannot be read.
+		return fmt.Errorf("load rename history %s: %w", manager.journalPath, err)
+	}
+	if stored.Pending != nil {
 		return ErrPendingRecovery
 	}
-	record, err := manager.prepare(operations, "apply")
+	ops, err := prepare(operations)
 	if err != nil {
 		return err
 	}
-	if len(record.Ops) == 0 {
+	if len(ops) == 0 {
 		return errors.New("no filename changes to apply")
 	}
-	if err := manager.writeJournal(record); err != nil {
+	id, err := randomID()
+	if err != nil {
+		return err
+	}
+	stored.Pending = &transaction{Mode: modeApply, CreatedAt: time.Now().UTC(), Ops: ops, BatchID: id}
+	return manager.run(stored)
+}
+
+// run carries out the pending transaction of stored.
+func (manager *Manager) run(stored history) error {
+	if err := manager.save(stored); err != nil {
 		return fmt.Errorf("write rename journal: %w", err)
 	}
-	if err := manager.execute(record); err != nil {
+	if err := manager.execute(stored); err != nil {
 		return err
 	}
-	record.State = "applied"
-	if err := manager.writeJournal(record); err != nil {
-		return errors.Join(fmt.Errorf("durable undo could not be finalized; rename was reverted: %w", err), manager.revert(record))
+	if err := manager.save(stored.committed(time.Now().UTC())); err != nil {
+		return errors.Join(
+			fmt.Errorf("history could not be saved; the files were put back: %w", err),
+			manager.abort(stored),
+		)
 	}
 	return nil
 }
 
-func (manager *Manager) Undo() error {
-	applied, err := manager.readJournal()
-	if err != nil {
-		return fmt.Errorf("load rename history: %w", err)
-	}
-	if applied.State != "applied" || applied.Mode != "apply" {
-		return errors.New("there is no completed rename to undo")
-	}
-
-	operations := make([]Operation, 0, len(applied.Ops))
-	for _, operation := range applied.Ops {
-		operations = append(operations, Operation{From: operation.To, To: operation.From})
-	}
-	record, err := manager.prepare(operations, "undo")
-	if err != nil {
-		return err
-	}
-	if err := manager.writeJournal(record); err != nil {
-		return fmt.Errorf("write undo journal: %w", err)
-	}
-	if err := manager.execute(record); err != nil {
-		return err
-	}
-	if err := os.Remove(manager.journalPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("undo succeeded but history could not be cleared: %w", err)
-	}
-	return nil
-}
-
+// Recover puts the files of an interrupted operation back where they were
+// before it started.
 func (manager *Manager) Recover() error {
-	record, err := manager.readJournal()
+	stored, err := manager.load()
 	if err != nil {
 		return fmt.Errorf("load pending rename: %w", err)
 	}
-	if record.State != "pending" {
+	if stored.Pending == nil {
 		return errors.New("there is no interrupted rename to recover")
 	}
-	return manager.revert(record)
+	return manager.abort(stored)
 }
 
-// revert rolls record back and then settles the journal: a reverted undo can be
-// undone again, and a reverted rename leaves nothing behind.
-func (manager *Manager) revert(record journal) error {
-	if err := manager.rollback(record); err != nil {
+// abort rolls the pending transaction back and then drops it, which leaves the
+// history as it was.
+func (manager *Manager) abort(stored history) error {
+	if err := manager.rollback(stored); err != nil {
 		return err
 	}
-
-	if record.Mode == "undo" {
-		for index := range record.Ops {
-			record.Ops[index].From, record.Ops[index].To = record.Ops[index].To, record.Ops[index].From
-			record.Ops[index].Temp = ""
-			record.Ops[index].Placed = false
-		}
-		record.State = "applied"
-		record.Mode = "apply"
-		return manager.writeJournal(record)
-	}
-	if err := os.Remove(manager.journalPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	stored.Pending = nil
+	if err := manager.save(stored); err != nil {
 		return fmt.Errorf("clear rename journal: %w", err)
 	}
 	return nil
 }
 
-func (manager *Manager) prepare(operations []Operation, mode string) (journal, error) {
-	record := journal{
-		Version: journalVersion, State: "pending", Mode: mode, CreatedAt: time.Now().UTC(),
-	}
+func prepare(operations []Operation) ([]journalOperation, error) {
 	if err := preflight(operations); err != nil {
-		return record, err
+		return nil, err
 	}
+	var ops []journalOperation
 	for _, operation := range operations {
 		from, _ := filepath.Abs(operation.From)
 		to, _ := filepath.Abs(operation.To)
@@ -167,11 +144,11 @@ func (manager *Manager) prepare(operations []Operation, mode string) (journal, e
 		}
 		temp, err := temporaryPath(filepath.Dir(from))
 		if err != nil {
-			return record, err
+			return nil, err
 		}
-		record.Ops = append(record.Ops, journalOperation{From: from, Temp: temp, To: to})
+		ops = append(ops, journalOperation{From: from, Temp: temp, To: to})
 	}
-	return record, nil
+	return ops, nil
 }
 
 func preflight(operations []Operation) error {
@@ -224,52 +201,54 @@ func preflight(operations []Operation) error {
 	return nil
 }
 
-func (manager *Manager) execute(record journal) error {
-	for _, operation := range record.Ops {
+func (manager *Manager) execute(stored history) error {
+	for _, operation := range stored.Pending.Ops {
 		if err := manager.rename(operation.From, operation.Temp); err != nil {
-			return errors.Join(fmt.Errorf("stage %s: %w", operation.From, err), manager.revert(record))
+			return errors.Join(fmt.Errorf("stage %s: %w", operation.From, err), manager.abort(stored))
 		}
 	}
-	if err := manager.recordPlaced(record, func(journalOperation) bool { return true }); err != nil {
-		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.revert(record))
+	if err := manager.recordPlaced(stored, func(journalOperation) bool { return true }); err != nil {
+		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.abort(stored))
 	}
-	for _, operation := range record.Ops {
+	for _, operation := range stored.Pending.Ops {
 		if err := manager.rename(operation.Temp, operation.To); err != nil {
-			return errors.Join(fmt.Errorf("rename %s: %w", operation.From, err), manager.revert(record))
+			return errors.Join(fmt.Errorf("rename %s: %w", operation.From, err), manager.abort(stored))
 		}
 	}
 	return nil
 }
 
-// recordPlaced sets Placed on every operation and saves the journal.
-func (manager *Manager) recordPlaced(record journal, placed func(journalOperation) bool) error {
-	for index := range record.Ops {
-		record.Ops[index].Placed = placed(record.Ops[index])
+// recordPlaced sets Placed on every pending operation and saves the journal.
+func (manager *Manager) recordPlaced(stored history, placed func(journalOperation) bool) error {
+	ops := stored.Pending.Ops
+	for index := range ops {
+		ops[index].Placed = placed(ops[index])
 	}
-	return manager.writeJournal(record)
+	return manager.save(stored)
 }
 
 // rollback moves every file back to its temporary name before restoring any
 // original name, so that a name shared by two operations is free again. What it
 // cannot move stays where it is, and a later rollback continues from there.
-func (manager *Manager) rollback(record journal) error {
+func (manager *Manager) rollback(stored history) error {
+	ops := stored.Pending.Ops
 	var rollbackErrors []error
 	move := func(from, to string) {
 		if err := manager.rename(from, to); err != nil {
 			rollbackErrors = append(rollbackErrors, fmt.Errorf("%s -> %s: %w", from, to, err))
 		}
 	}
-	for _, operation := range record.Ops {
+	for _, operation := range ops {
 		if operation.Placed && !exists(operation.Temp) && exists(operation.To) {
 			move(operation.To, operation.Temp)
 		}
 	}
 	// The files can be restored even if this is not saved, so that only matters
 	// when some are left for later.
-	journalErr := manager.recordPlaced(record, func(operation journalOperation) bool {
+	journalErr := manager.recordPlaced(stored, func(operation journalOperation) bool {
 		return operation.Placed && !exists(operation.Temp) && exists(operation.To)
 	})
-	for _, operation := range record.Ops {
+	for _, operation := range ops {
 		if !exists(operation.Temp) {
 			continue
 		}
@@ -301,49 +280,20 @@ func inferPlaced(operations []journalOperation) {
 	}
 }
 
-func (manager *Manager) readJournal() (journal, error) {
-	var record journal
-	data, err := os.ReadFile(manager.journalPath)
-	if err != nil {
-		return record, err
-	}
-	if err := json.Unmarshal(data, &record); err != nil {
-		return record, fmt.Errorf("decode rename journal: %w", err)
-	}
-	switch record.Version {
-	case journalVersion:
-	case untrackedVersion:
-		record.Version = journalVersion
-		if record.State == "pending" {
-			inferPlaced(record.Ops)
-		}
-	default:
-		return record, fmt.Errorf("unsupported rename journal version %d", record.Version)
-	}
-	return record, nil
-}
-
-func (manager *Manager) writeJournal(record journal) error {
-	data, err := json.MarshalIndent(record, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(manager.journalPath), 0o700); err != nil {
-		return err
-	}
-	temp := manager.journalPath + ".tmp"
-	if err := os.WriteFile(temp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temp, manager.journalPath)
-}
-
 func temporaryPath(directory string) (string, error) {
+	id, err := randomID()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(directory, "filegot-"+id+".tmp"), nil
+}
+
+func randomID() (string, error) {
 	var random [8]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", err
 	}
-	return filepath.Join(directory, "filegot-"+hex.EncodeToString(random[:])+".tmp"), nil
+	return hex.EncodeToString(random[:]), nil
 }
 
 func pathKey(path string) string {

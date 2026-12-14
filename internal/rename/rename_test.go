@@ -1,11 +1,13 @@
 package rename
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,13 +24,13 @@ func TestApplyAndUndo(t *testing.T) {
 	if err := manager.Apply([]Operation{{From: from, To: to}}); err != nil {
 		t.Fatal(err)
 	}
-	if !exists(to) || exists(from) || !manager.HasUndo() {
+	if !exists(to) || exists(from) || !hasUndo(manager) {
 		t.Fatal("rename was not applied with durable undo")
 	}
-	if err := manager.Undo(); err != nil {
+	if err := undoLast(manager); err != nil {
 		t.Fatal(err)
 	}
-	if !exists(from) || exists(to) || manager.HasUndo() {
+	if !exists(from) || exists(to) || hasUndo(manager) {
 		t.Fatal("undo did not restore the source")
 	}
 }
@@ -96,7 +98,7 @@ func TestApplyAndUndoCaseChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertFiles(t, root, map[string]string{"Dune.mkv": "movie"})
-	if err := manager.Undo(); err != nil {
+	if err := undoLast(manager); err != nil {
 		t.Fatal(err)
 	}
 	assertFiles(t, root, map[string]string{"dune.mkv": "movie"})
@@ -173,7 +175,7 @@ func TestTemporaryNameIsNotDotFile(t *testing.T) {
 	if err := manager.Apply([]Operation{{From: from, To: filepath.Join(root, "new.mkv")}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Undo(); err != nil {
+	if err := undoLast(manager); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -192,7 +194,7 @@ func TestRecoverPendingApply(t *testing.T) {
 		Version: journalVersion, State: "pending", Mode: "apply",
 		Ops: []journalOperation{{From: from, Temp: temp, To: to}},
 	}
-	if err := manager.writeJournal(record); err != nil {
+	if err := writeLegacy(manager, record); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Recover(); err != nil {
@@ -211,6 +213,15 @@ func shiftedEpisodes(t *testing.T, root string) []Operation {
 	writeFile(t, one, "first")
 	writeFile(t, two, "second")
 	return []Operation{{From: one, To: two}, {From: two, To: three}}
+}
+
+// writeLegacy writes a journal as released versions did.
+func writeLegacy(manager *Manager, record journal) error {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(manager.journalPath, data, 0o600)
 }
 
 func writeFile(t *testing.T, path, content string) {
@@ -354,7 +365,7 @@ func TestRecoverVersionOneJournal(t *testing.T) {
 	writeFile(t, two, "first")
 	writeFile(t, temp, "second")
 	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
-	if err := manager.writeJournal(journal{
+	if err := writeLegacy(manager, journal{
 		Version: 1, State: "pending", Mode: "apply",
 		Ops: []journalOperation{
 			{From: one, Temp: filepath.Join(root, "filegot-1.tmp"), To: two},
@@ -398,10 +409,10 @@ func TestCleanRollbackLeavesNothingToRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	failOnce()
-	if err := manager.Undo(); err == nil {
+	if err := undoLast(manager); err == nil {
 		t.Fatal("forced failure should be returned")
 	}
-	if manager.HasPendingRecovery() || !manager.HasUndo() {
+	if manager.HasPendingRecovery() || !hasUndo(manager) {
 		t.Fatal("an undo that was fully reverted should still be available")
 	}
 }
@@ -433,4 +444,26 @@ func TestApplyKeepsPendingRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertFiles(t, root, map[string]string{"old.mkv": "movie", "other.mkv": "other movie"})
+}
+
+// undoLast reverts the whole of the newest batch.
+func undoLast(manager *Manager) error {
+	batches, err := manager.History()
+	if err != nil || len(batches) == 0 {
+		return errors.Join(err, errors.New("there is nothing to undo"))
+	}
+	var files []int
+	for index, file := range batches[0].Files {
+		if file.RevertedAt == nil {
+			files = append(files, index)
+		}
+	}
+	return manager.Revert(batches[0].ID, files)
+}
+
+func hasUndo(manager *Manager) bool {
+	batches, err := manager.History()
+	return err == nil && len(batches) > 0 && slices.ContainsFunc(batches[0].Files, func(file File) bool {
+		return file.RevertedAt == nil
+	})
 }

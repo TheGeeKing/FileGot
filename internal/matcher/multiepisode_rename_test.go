@@ -37,7 +37,12 @@ func TestMultiEpisodeRenameCanBeUndone(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A new manager reads the journal back, as after a restart.
-	if err := rename.NewManager(journal).Undo(); err != nil {
+	restarted := rename.NewManager(journal)
+	batches, err := restarted.History()
+	if err != nil || len(batches) != 1 {
+		t.Fatalf("history = %v, %v", batches, err)
+	}
+	if err := restarted.Revert(batches[0].ID, []int{0}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(source); err != nil {
