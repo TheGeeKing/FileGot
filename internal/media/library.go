@@ -1,9 +1,6 @@
 package media
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // LibraryFolders returns the folders, outermost first, that hold candidate below
 // its library root: "Title (Year)" for a movie, and "Series (Year)" then
@@ -13,14 +10,19 @@ func LibraryFolders(candidate Candidate) ([]string, error) {
 	if candidate.Kind == Episode {
 		year = candidate.SeriesYear
 	}
-	// Truncate the title first so that a long one does not lose the year.
-	name := Sanitize(candidate.Title, 200)
-	if strings.TrimSpace(name) == "" {
+	if Sanitize(candidate.Title, 0) == "" {
 		return nil, fmt.Errorf("no usable folder name for title %q", candidate.Title)
+	}
+	// Shorten the title alone so that a long one does not lose the year, but
+	// sanitize both together: "Inc." only loses its dot at the end of a name.
+	name := candidate.Title
+	if runes := []rune(name); len(runes) > 200 {
+		name = string(runes[:200])
 	}
 	if year != 0 {
 		name = fmt.Sprintf("%s (%d)", name, year)
 	}
+	name = Sanitize(name, 240)
 	switch candidate.Kind {
 	case Movie:
 		return []string{name}, nil

@@ -23,6 +23,8 @@ func TestLibraryFolders(t *testing.T) {
 		{"sanitized", Candidate{Kind: Movie, Title: `..\..\Alien: Romulus?`, Year: 2024}, []string{".. .. Alien Romulus (2024)"}},
 		{"reserved name", Candidate{Kind: Movie, Title: "Con"}, []string{"_Con"}},
 		{"trailing dots", Candidate{Kind: Movie, Title: "Wait..."}, []string{"Wait"}},
+		{"dot before the year", Candidate{Kind: Movie, Title: "Monsters, Inc.", Year: 2001}, []string{"Monsters, Inc. (2001)"}},
+		{"reserved name with year", Candidate{Kind: Movie, Title: "Con", Year: 2020}, []string{"Con (2020)"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := LibraryFolders(test.candidate)
