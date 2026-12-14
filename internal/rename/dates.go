@@ -1,0 +1,104 @@
+package rename
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"time"
+)
+
+// ErrDatesNotRestored reports a revert that restored the names but not every
+// timestamp.
+var ErrDatesNotRestored = errors.New("names were restored, but not every file date")
+
+// fileDates is what the journal keeps about one file's timestamps. It is written
+// with the rename itself, so that no date changes without a record of the old one.
+type fileDates struct {
+	Set              time.Time `json:"set"`
+	PreviousModified time.Time `json:"previous_modified"`
+	// PreviousCreated is only recorded when the creation time is set too.
+	PreviousCreated *time.Time `json:"previous_created,omitempty"`
+}
+
+func readDates(path string, operation Operation) (*fileDates, error) {
+	if operation.Date.IsZero() {
+		return nil, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("read dates of %s: %w", path, err)
+	}
+	dates := &fileDates{Set: operation.Date, PreviousModified: info.ModTime()}
+	if created, ok := creationTime(info); ok && operation.SetCreation {
+		dates.PreviousCreated = &created
+	}
+	return dates, nil
+}
+
+// ApplyDates gives the files of the last completed rename the dates that rename
+// was asked to set. It is separate from Apply so that it can run after anything
+// else that rewrites the files. A file that fails keeps its name; the others are
+// still dated. It reports how many files were dated.
+func (manager *Manager) ApplyDates() (int, error) {
+	stored, err := manager.load()
+	if err != nil {
+		return 0, fmt.Errorf("load rename history: %w", err)
+	}
+	if stored.Pending != nil {
+		return 0, ErrPendingRecovery
+	}
+	if len(stored.Batches) == 0 {
+		return 0, errors.New("there is no completed rename to date")
+	}
+	dated := 0
+	var failures []error
+	for _, file := range stored.Batches[len(stored.Batches)-1].Files {
+		if file.Dates == nil || file.RevertedAt != nil {
+			continue
+		}
+		var created time.Time
+		if file.Dates.PreviousCreated != nil {
+			created = file.Dates.Set
+		}
+		if err := manager.setTimes(file.To, file.Dates.Set, created); err != nil {
+			failures = append(failures, fmt.Errorf("set date of %s: %w", file.To, err))
+			continue
+		}
+		dated++
+	}
+	return dated, errors.Join(failures...)
+}
+
+// restoreDates puts back the timestamps of reverted files, which are
+// now at their To names.
+func (manager *Manager) restoreDates(operations []journalOperation) error {
+	var failures []error
+	for _, operation := range operations {
+		if operation.Dates == nil {
+			continue
+		}
+		var created time.Time
+		if operation.Dates.PreviousCreated != nil {
+			created = *operation.Dates.PreviousCreated
+		}
+		if err := manager.setTimes(operation.To, operation.Dates.PreviousModified, created); err != nil {
+			failures = append(failures, fmt.Errorf("%s was modified on %s: %w",
+				operation.To, operation.Dates.PreviousModified.Format(time.RFC3339), err))
+		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%w: %w", ErrDatesNotRestored, errors.Join(failures...))
+	}
+	return nil
+}
+
+// setFileTimes sets the modification time and, when created is not zero, the
+// creation time. The access time is left alone.
+func setFileTimes(path string, modified, created time.Time) error {
+	if !created.IsZero() {
+		if err := setCreationTime(path, created); err != nil {
+			return err
+		}
+	}
+	return os.Chtimes(path, time.Time{}, modified)
+}
