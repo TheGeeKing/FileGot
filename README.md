@@ -77,7 +77,7 @@ import it on another machine. An import replaces the values shown in the window;
 All fields are required and no others are accepted. `naming_mode` is `Simple`
 (uses the patterns) or `Advanced` (uses the templates); all four must be valid.
 Patterns name files, not folders: `/` and `\` are only allowed inside `{…}`, and
-`../` is never allowed. A preset holds no credentials or other settings.
+a quoted string there cannot contain a `..` folder. A preset holds no credentials or other settings.
 
 ## Safety
 
