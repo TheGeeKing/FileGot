@@ -120,7 +120,8 @@ func (client *Client) Latest(ctx context.Context, current string) (*Release, err
 			release.signature = asset
 		}
 	}
-	// The release is published before CI finishes uploading its files.
+	// CI publishes a release once its files are uploaded, but one made or edited
+	// by hand can lack them.
 	if release.archive.URL == "" {
 		return nil, fmt.Errorf("FileGot %s: %w", version, ErrNoDownload)
 	}

@@ -7,6 +7,14 @@ on:
         description: Release tag (for example v0.1.2)
         required: true
         type: string
+  # Finish a draft release whose build failed: release-please does not report
+  # release_created again for a release that exists.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the draft release to build and publish (for example v0.1.2)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -252,11 +260,17 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: go run ./internal/update/signtool sign -dir artifacts
 
-      - name: Attach artifacts to release
+      - name: Attach artifacts and publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           tag="${{ steps.meta.outputs.tag }}"
+          # People may already have the files of a published release.
+          if [[ "$(gh release view "${tag}" --json isDraft --jq .isDraft)" != "true" ]]; then
+            echo "Release ${tag} is already published; not replacing its files" >&2
+            exit 1
+          fi
           mapfile -t files < <(find artifacts -type f -name '*.zip' | sort)
           if (( ${#files[@]} == 0 )); then
             echo "No zip artifacts found" >&2
@@ -264,7 +278,11 @@ jobs:
             exit 1
           fi
           sums=(artifacts/SHA256SUMS*)
-          # release-please already created the GitHub Release (with notes).
-          # Checksums go first: the app offers a zip as soon as it appears.
-          gh release upload "${tag}" "${sums[@]}" --clobber
-          gh release upload "${tag}" "${files[@]}" --clobber
+          # release-please already created the draft release (with notes).
+          gh release upload "${tag}" "${sums[@]}" "${files[@]}" --clobber
+          # Publish last, so nobody sees a release without its files. "legacy"
+          # picks the latest release by version and date, so finishing an old
+          # draft does not take "latest" from a newer release.
+          url="$(gh release view "${tag}" --json apiUrl --jq .apiUrl)"
+          gh api --method PATCH "${url}" \
+            -F draft=false -f make_latest=legacy --jq .html_url
