@@ -479,7 +479,8 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 			enrichEpisodeEmbedded(ctx, matcher.client, &candidate, options)
 		}
 	}
-	if candidate.Kind == media.Movie && options.WriteEmbeddedMetadata {
+	// File dates want the same regional theatrical date as embedded metadata.
+	if candidate.Kind == media.Movie && (options.WriteEmbeddedMetadata || options.SetFileDates) {
 		enrichMovieEmbedded(ctx, matcher.client, &candidate, options)
 	}
 
