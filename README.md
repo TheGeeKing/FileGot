@@ -56,6 +56,29 @@ release page. An update replaces `FileGot.exe` only, so keep the `tools` folder
 from the Windows zip beside it: it holds the MediaInfo CLI that technical naming
 uses. See [ADR 0004](docs/adr/0004-in-app-updates.md).
 
+## Naming presets
+
+**Settings → Naming** can export the naming configuration to a JSON file and
+import it on another machine. An import replaces the values shown in the window;
+**Save** keeps them.
+
+```json
+{
+  "schema_version": 1,
+  "naming_mode": "Simple",
+  "movie_pattern": "{title} ({year})",
+  "episode_pattern": "{series} - S{season}E{episode} - {episode_title}",
+  "movie_template": "{n}{\" ($y)\"}",
+  "episode_template": "{n} - {s00e00}{\" - $t\"}",
+  "prefer_original_title": false
+}
+```
+
+All fields are required and no others are accepted. `naming_mode` is `Simple`
+(uses the patterns) or `Advanced` (uses the templates); all four must be valid.
+Patterns name files, not folders: `/` and `\` are only allowed inside `{…}`, and
+`../` is never allowed. A preset holds no credentials or other settings.
+
 ## Safety
 
 FileGot validates the complete batch before renaming. It never overwrites an
