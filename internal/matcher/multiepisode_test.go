@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -101,5 +102,33 @@ func TestResolveRejectsAFileWithoutAnEpisodeNumber(t *testing.T) {
 		media.Candidate{ID: 2, Kind: media.Episode, Title: "Show"}, settings.Defaults())
 	if got.Status != media.Error || got.Proposed != "" {
 		t.Fatalf("file = %s %q", got.Status, got.Proposed)
+	}
+}
+
+func TestResolveCombinesEmbeddedMetadataOfEveryEpisode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/tv/2/season/1":
+			_, _ = writer.Write([]byte(`{"episodes":[
+				{"id":1,"name":"One","episode_number":1,"overview":"First."},
+				{"id":2,"name":"Two","episode_number":2,"overview":"Second."}
+			]}`))
+		case "/tv/2/season/1/episode/1/credits":
+			_, _ = writer.Write([]byte(`{"crew":[{"name":"Ann","job":"Director"}]}`))
+		case "/tv/2/season/1/episode/2/credits":
+			_, _ = writer.Write([]byte(`{"crew":[{"name":"Ann","job":"Director"},{"name":"Bob","job":"Director"}]}`))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	options := settings.Defaults()
+	options.WriteEmbeddedMetadata = true
+
+	got := engine.Resolve(context.Background(), multiFile("Show.S01E01E02.mkv", 1, 2),
+		media.Candidate{ID: 2, Kind: media.Episode, Title: "Show"}, options).Candidate
+	if got.Overview != "First. Second." || !slices.Equal(got.Directors, []string{"Ann", "Bob"}) || got.EpisodeTMDBID != 0 {
+		t.Fatalf("candidate = %+v", got)
 	}
 }

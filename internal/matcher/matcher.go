@@ -430,7 +430,7 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 		if len(numbers) == 0 {
 			numbers = []int{candidate.Episode}
 		}
-		var titles, originalTitles []string
+		var titles, originalTitles, overviews []string
 		for position, number := range numbers {
 			index := slices.IndexFunc(episodes, func(episode tmdb.Episode) bool {
 				return number > 0 && episode.EpisodeNumber == number
@@ -460,7 +460,9 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 			if position == 0 {
 				candidate.EpisodeTMDBID = episode.ID
 				candidate.AirDate = episode.AirDate
-				candidate.Overview = episode.Overview
+			}
+			if episode.Overview != "" {
+				overviews = append(overviews, episode.Overview)
 			}
 		}
 		// A single TMDB episode ID would misidentify a file holding several.
@@ -468,6 +470,7 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 			candidate.EpisodeTMDBID = 0
 		}
 		candidate.EpisodeTitle = strings.Join(titles, " + ")
+		candidate.Overview = strings.Join(overviews, " ")
 		candidate.OriginalEpisodeTitle = ""
 		if len(originalTitles) == len(numbers) {
 			candidate.OriginalEpisodeTitle = strings.Join(originalTitles, " + ")
@@ -621,11 +624,17 @@ func enrichEpisodeEmbedded(ctx context.Context, client *tmdb.Client, candidate *
 	if rating, err := client.ShowContentRatings(ctx, candidate.ID, country); err == nil {
 		candidate.LawRating = rating
 	}
-	if episodeCredits, err := client.EpisodeCredits(ctx, candidate.ID, candidate.Season, candidate.Episode); err == nil {
-		directors, writers, _ := creditNames(episodeCredits, 0)
-		candidate.Directors = directors
-		candidate.Writers = writers
+	numbers := candidate.Episodes
+	if len(numbers) == 0 {
+		numbers = []int{candidate.Episode}
 	}
+	var crew tmdb.Credits
+	for _, number := range numbers {
+		if credits, err := client.EpisodeCredits(ctx, candidate.ID, candidate.Season, number); err == nil {
+			crew.Crew = append(crew.Crew, credits.Crew...)
+		}
+	}
+	candidate.Directors, candidate.Writers, _ = creditNames(crew, 0)
 	if showCredits, err := client.ShowCredits(ctx, candidate.ID); err == nil {
 		_, _, actors := creditNames(showCredits, 5)
 		candidate.Actors = actors
