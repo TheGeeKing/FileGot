@@ -128,6 +128,16 @@ func TestParse(t *testing.T) {
 			want: Parsed{Kind: Episode, Query: "Show", Season: 1, Episode: 1, MultiEpisode: true},
 		},
 		{
+			name: "multi episode range without a second e",
+			path: "Show.S01E01-02.1080p.mkv",
+			want: Parsed{Kind: Episode, Query: "Show", Season: 1, Episode: 1, MultiEpisode: true},
+		},
+		{
+			name: "resolution after a hyphen is not an episode range",
+			path: "Show.S01E01-720p.mkv",
+			want: Parsed{Kind: Episode, Query: "Show", Season: 1, Episode: 1},
+		},
+		{
 			name: "show-wide episode with e prefix",
 			path: "Show.E66.mkv",
 			want: Parsed{Kind: Episode, Query: "Show", ShowEpisode: 66},
