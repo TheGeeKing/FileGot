@@ -847,7 +847,9 @@ func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.E
 		candidate := media.Candidate{
 			ID: show.ID, Kind: media.Episode, Title: title, OriginalTitle: show.OriginalName,
 			SeriesYear: dateYear(show.FirstAirDate), Season: episode.SeasonNumber, Episode: episode.EpisodeNumber,
-			EpisodeTitle: episode.Name,
+			EpisodeTitle: episode.Name, OriginalEpisodeTitle: episode.OriginalName,
+			EpisodeTMDBID: episode.ID, AirDate: episode.AirDate, Overview: episode.Overview,
+			PosterPath: show.PosterPath, OriginalLanguage: show.OriginalLanguage,
 		}
 		if options.PreferOriginalTitle && episode.OriginalName != "" {
 			candidate.EpisodeTitle = episode.OriginalName
