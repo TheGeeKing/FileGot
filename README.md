@@ -2,8 +2,8 @@
 
 FileGot is a Windows-first movie and TV episode renamer written in Go. It
 matches local video filenames against TMDB, previews every proposed change,
-renames files without overwriting existing data, and keeps the last batch
-available for undo.
+renames files without overwriting existing data, and keeps a history of batches
+whose files can be reverted.
 
 ## Requirements
 
@@ -84,6 +84,10 @@ credentials or other settings.
 
 FileGot validates the complete batch before renaming. It never overwrites an
 unrelated file, stages changes through same-directory temporary names, rolls
-back failures, and persists a journal for startup recovery and Undo Last.
+back failures, and persists a journal for startup recovery.
+
+**History** lists completed rename batches, newest first, across restarts. Open
+one to revert all of its files or only some of them. A revert needs
+confirmation and follows the same all-or-nothing rules as a rename.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.

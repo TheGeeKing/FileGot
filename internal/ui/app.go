@@ -88,7 +88,7 @@ type Application struct {
 	mediaDetailsButton *widget.Button
 	renameButton       *widget.Button
 	metadataButton     *widget.Button
-	undoButton         *widget.Button
+	historyButton      *widget.Button
 }
 
 func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Application {
@@ -118,7 +118,7 @@ func (application *Application) Run() {
 func (application *Application) offerRecovery() {
 	dialog.ShowConfirm(
 		"Interrupted rename",
-		"FileGot found an interrupted rename operation. Restore the original filenames now?",
+		"FileGot found an interrupted rename operation. Put the files back as they were before it started?",
 		func(recover bool) {
 			if !recover {
 				return
@@ -224,7 +224,7 @@ func (application *Application) build() {
 	application.renameButton = widget.NewButtonWithIcon("Rename", theme.ConfirmIcon(), application.confirmRename)
 	application.renameButton.Importance = widget.HighImportance
 	application.metadataButton = widget.NewButtonWithIcon("Write Metadata", theme.DocumentSaveIcon(), application.writeMetadata)
-	application.undoButton = widget.NewButtonWithIcon("Undo Last", theme.ContentUndoIcon(), application.undo)
+	application.historyButton = widget.NewButtonWithIcon("History", theme.HistoryIcon(), application.showHistory)
 	showSettings := func() {
 		ShowSettings(application.app, application.settings, application.refreshNames)
 	}
@@ -258,7 +258,7 @@ func (application *Application) build() {
 		application.renameButton,
 		application.metadataButton,
 		widget.NewSeparator(),
-		application.undoButton,
+		application.historyButton,
 	))
 	application.status = widget.NewLabel("Drop video files or a folder to begin.")
 	application.status.Wrapping = fyne.TextWrapWord
@@ -1982,16 +1982,16 @@ func (application *Application) applyRename() {
 			} else {
 				application.files = filesAfterSuccessfulRename(application.files, operations, metadataFailures)
 				application.clearSelection()
-				status := fmt.Sprintf("Renamed %d file(s). Undo Last is available.", len(operations))
+				status := fmt.Sprintf("Renamed %d file(s). History can revert them.", len(operations))
 				if len(writeErrors) > 0 {
 					dialog.ShowError(errors.Join(writeErrors...), application.window)
 					status = fmt.Sprintf(
-						"Renamed %d file(s); metadata writing had errors. Undo Last restores names only.",
+						"Renamed %d file(s); metadata writing had errors. Reverting from History restores names only.",
 						len(operations),
 					)
 				} else if len(pendingMetadata) > 0 {
 					status = fmt.Sprintf(
-						"Renamed %d file(s) and wrote metadata. Undo Last restores names only.",
+						"Renamed %d file(s) and wrote metadata. Reverting from History restores names only.",
 						len(operations),
 					)
 				}
@@ -2289,35 +2289,6 @@ func namingTemplate(options settings.Settings, kind media.Kind) string {
 	return options.MovieTemplate
 }
 
-func (application *Application) undo() {
-	if !application.renamer.HasUndo() || application.busy {
-		return
-	}
-	dialog.ShowConfirm("Undo last rename", "Restore every file from the last completed batch?", func(confirmed bool) {
-		if !confirmed {
-			return
-		}
-		application.busy = true
-		application.updateButtons()
-		go func() {
-			err := application.renamer.Undo()
-			fyne.Do(func() {
-				application.busy = false
-				defer application.runQueued()
-				if err != nil {
-					dialog.ShowError(err, application.window)
-					application.setStatus("Undo failed.")
-				} else {
-					application.files = nil
-					application.clearSelection()
-					application.setStatus("Last rename restored.")
-				}
-				application.refresh()
-			})
-		}()
-	}, application.window)
-}
-
 func (application *Application) canRename() bool {
 	if application.busy {
 		return false
@@ -2354,7 +2325,7 @@ func (application *Application) updateButtons() {
 	setEnabled(application.mediaDetailsButton, application.canShowMediaDetails())
 	setEnabled(application.renameButton, application.canRename())
 	setEnabled(application.metadataButton, !application.busy && len(application.metadataFiles()) > 0)
-	setEnabled(application.undoButton, !application.busy && application.renamer.HasUndo())
+	setEnabled(application.historyButton, !application.busy)
 
 	if application.busy && application.cancel != nil {
 		application.matchButton.SetText("Cancel")

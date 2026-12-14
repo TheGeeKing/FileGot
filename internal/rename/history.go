@@ -170,31 +170,3 @@ func (stored history) problems(index int, files []int) map[int]string {
 	}
 	return problems
 }
-
-// HasUndo reports whether the newest batch still has files to revert.
-func (manager *Manager) HasUndo() bool {
-	_, files := manager.newest()
-	return len(files) > 0
-}
-
-// Undo reverts what is left of the newest batch.
-func (manager *Manager) Undo() error {
-	id, files := manager.newest()
-	if len(files) == 0 {
-		return errors.New("there is no completed rename to undo")
-	}
-	return manager.Revert(id, files)
-}
-
-func (manager *Manager) newest() (id string, files []int) {
-	batches, err := manager.History()
-	if err != nil || len(batches) == 0 {
-		return "", nil
-	}
-	for index, file := range batches[0].Files {
-		if file.RevertedAt == nil {
-			files = append(files, index)
-		}
-	}
-	return batches[0].ID, files
-}
