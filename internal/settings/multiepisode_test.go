@@ -36,4 +36,7 @@ func TestFormatMultiEpisodeName(t *testing.T) {
 	if want := "Show - S01E01E03 - Pilot + Second Episode + Third Episode.mkv"; err != nil || got != want {
 		t.Fatalf("separate episodes = %q, %v, want %q", got, err, want)
 	}
+	if parsed := media.Parse(got); len(parsed.Episodes) != 2 || parsed.Episodes[1] != 3 {
+		t.Fatalf("new name reads back as %v", parsed.Episodes)
+	}
 }
