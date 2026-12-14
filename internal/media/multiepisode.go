@@ -10,14 +10,14 @@ import (
 const maxEpisodesPerFile = 10
 
 var (
-	episodeMarkerPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:s(\d{1,2})[\s._-]*e(\d{1,4})|(\d{1,2})x(\d{1,3}))`)
+	episodeMarkerPattern = regexp.MustCompile(`(?i)s(\d{1,2})[\s._-]*e(\d{1,4})|(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})`)
 
 	// The following patterns continue a marker and are anchored where it ends.
 	nextEpisodePattern  = regexp.MustCompile(`(?i)^([\s._-]*)(?:s(\d{1,2})[\s._-]*)?e(\d{1,4})`)
 	rangeEndPattern     = regexp.MustCompile(`^(-)()(\d{2,3})`)
 	nextXEpisodePattern = regexp.MustCompile(`(?i)^([\s._]*-[\s._]*)(\d{1,2})x(\d{1,3})`)
-	brokenPattern       = regexp.MustCompile(`(?i)^-?e(?:$|[\s._-])`)
-	brokenXPattern      = regexp.MustCompile(`(?i)^(?:x\d|-\d{2,3}(?:$|[^a-z0-9]))`)
+	brokenPattern       = regexp.MustCompile(`(?i)^(?:-?e(?:$|[\s._-])|\s*(?:[^\pL\pN\s._-]|to\s)\s*(?:s\d{1,2})?e\d|-\d{1,2}x\d)`)
+	brokenXPattern      = regexp.MustCompile(`(?i)^(?:x\d|-\d{2,3}(?:$|[^a-z0-9])|[^\pL\pN]+\d{1,2}x\d{2}(?:$|[^a-z0-9]))`)
 )
 
 type multiEpisode struct {
