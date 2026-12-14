@@ -859,6 +859,26 @@ func TestEmbeddedMetadataUsesMovieAndEpisodeFields(t *testing.T) {
 	}
 }
 
+func TestImportedEpisodeKeepsItsOwnMetadata(t *testing.T) {
+	application := newTestApplication(t)
+	path := `C:\media\Show.S01E01.mkv`
+	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
+	if _, err := application.importEpisodes(
+		tmdb.Show{ID: 42, Name: "Show", FirstAirDate: "2008-01-20"},
+		[]tmdb.Episode{{
+			ID: 77, Name: "Pilot", OriginalName: "Pilote", SeasonNumber: 1, EpisodeNumber: 1,
+			AirDate: "2010-05-06", Overview: "Story",
+		}},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	got := embeddedMetadata(application.files[0], metadata.AllWriteFields())
+	if got.Date != "2010-05-06" || got.TMDBID != 77 || got.Overview != "Story" || got.OriginalTitle != "Pilote" {
+		t.Fatalf("imported episode metadata = %#v", got)
+	}
+}
+
 func TestEmbeddedMetadataFallsBackToYearWhenDateMissing(t *testing.T) {
 	fields := metadata.AllWriteFields()
 	movie := embeddedMetadata(media.File{Candidate: media.Candidate{
