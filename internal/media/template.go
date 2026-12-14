@@ -1918,8 +1918,11 @@ func namingData(candidate Candidate, technical mediainfo.Metadata) templateData 
 	if candidate.Kind == Episode {
 		data.Season = strconv.Itoa(candidate.Season)
 		data.Episode = strconv.Itoa(candidate.Episode)
-		data.SxE = fmt.Sprintf("%dx%02d", candidate.Season, candidate.Episode)
-		data.S00E00 = fmt.Sprintf("S%02dE%02d", candidate.Season, candidate.Episode)
+		if len(candidate.Episodes) > 1 {
+			data.Episode = episodeNumbers(candidate)
+		}
+		data.SxE = seasonByEpisode(candidate)
+		data.S00E00 = fmt.Sprintf("S%02dE%s", candidate.Season, episodeNumbers(candidate))
 		data.EpisodeTitle = candidate.EpisodeTitle
 	}
 	return data
