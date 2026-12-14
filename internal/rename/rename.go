@@ -13,7 +13,11 @@ import (
 	"time"
 )
 
-const journalVersion = 1
+const (
+	journalVersion = 2
+	// untrackedVersion journals do not record Placed.
+	untrackedVersion = 1
+)
 
 type Operation struct {
 	From string
@@ -24,6 +28,9 @@ type journalOperation struct {
 	From string `json:"from"`
 	Temp string `json:"temp"`
 	To   string `json:"to"`
+	// Placed means that the file is at To when it is not at Temp, rather than at
+	// From. Names alone cannot tell: one file's To may be another one's From.
+	Placed bool `json:"placed,omitempty"`
 }
 
 type journal struct {
@@ -123,6 +130,7 @@ func (manager *Manager) Recover() error {
 		for index := range record.Ops {
 			record.Ops[index].From, record.Ops[index].To = record.Ops[index].To, record.Ops[index].From
 			record.Ops[index].Temp = ""
+			record.Ops[index].Placed = false
 		}
 		record.State = "applied"
 		record.Mode = "apply"
@@ -204,12 +212,14 @@ func preflight(operations []Operation) error {
 }
 
 func (manager *Manager) execute(record journal) error {
-	for index, operation := range record.Ops {
+	for _, operation := range record.Ops {
 		if err := manager.rename(operation.From, operation.Temp); err != nil {
 			rollbackErr := manager.rollback(record)
 			return errors.Join(fmt.Errorf("stage %s: %w", operation.From, err), rollbackErr)
 		}
-		record.Ops[index] = operation
+	}
+	if err := manager.recordPlaced(record, func(journalOperation) bool { return true }); err != nil {
+		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.rollback(record))
 	}
 	for _, operation := range record.Ops {
 		if err := manager.rename(operation.Temp, operation.To); err != nil {
@@ -220,25 +230,64 @@ func (manager *Manager) execute(record journal) error {
 	return nil
 }
 
+// recordPlaced sets Placed on every operation and saves the journal.
+func (manager *Manager) recordPlaced(record journal, placed func(journalOperation) bool) error {
+	for index := range record.Ops {
+		record.Ops[index].Placed = placed(record.Ops[index])
+	}
+	return manager.writeJournal(record)
+}
+
+// rollback moves every file back to its temporary name before restoring any
+// original name, so that a name shared by two operations is free again. What it
+// cannot move stays where it is, and a later rollback continues from there.
 func (manager *Manager) rollback(record journal) error {
 	var rollbackErrors []error
-	for index := len(record.Ops) - 1; index >= 0; index-- {
-		operation := record.Ops[index]
-		switch {
-		case exists(operation.To) && !exists(operation.From):
-			if err := manager.rename(operation.To, operation.From); err != nil {
-				rollbackErrors = append(rollbackErrors, fmt.Errorf("%s -> %s: %w", operation.To, operation.From, err))
-			}
-		case exists(operation.Temp) && !exists(operation.From):
-			if err := manager.rename(operation.Temp, operation.From); err != nil {
-				rollbackErrors = append(rollbackErrors, fmt.Errorf("%s -> %s: %w", operation.Temp, operation.From, err))
-			}
+	move := func(from, to string) {
+		if err := manager.rename(from, to); err != nil {
+			rollbackErrors = append(rollbackErrors, fmt.Errorf("%s -> %s: %w", from, to, err))
 		}
 	}
+	for _, operation := range record.Ops {
+		if operation.Placed && !exists(operation.Temp) && exists(operation.To) {
+			move(operation.To, operation.Temp)
+		}
+	}
+	// The files can be restored even if this is not saved, so that only matters
+	// when some are left for later.
+	journalErr := manager.recordPlaced(record, func(operation journalOperation) bool {
+		return operation.Placed && !exists(operation.Temp) && exists(operation.To)
+	})
+	for _, operation := range record.Ops {
+		if !exists(operation.Temp) {
+			continue
+		}
+		if exists(operation.From) {
+			rollbackErrors = append(rollbackErrors,
+				fmt.Errorf("%s -> %s: that name is taken", operation.Temp, operation.From))
+			continue
+		}
+		move(operation.Temp, operation.From)
+	}
 	if len(rollbackErrors) > 0 {
-		return fmt.Errorf("rollback incomplete: %w", errors.Join(rollbackErrors...))
+		return fmt.Errorf("rollback incomplete: %w", errors.Join(append(rollbackErrors, journalErr)...))
 	}
 	return nil
+}
+
+// inferPlaced fills in Placed for a journal that did not record it. Every file
+// is staged before the first one is placed, and both go in order.
+func inferPlaced(operations []journalOperation) {
+	if len(operations) == 0 || exists(operations[0].Temp) {
+		return
+	}
+	placed := false
+	for _, operation := range operations {
+		placed = placed || exists(operation.Temp) || !exists(operation.From)
+	}
+	for index := range operations {
+		operations[index].Placed = placed
+	}
 }
 
 func (manager *Manager) readJournal() (journal, error) {
@@ -250,7 +299,14 @@ func (manager *Manager) readJournal() (journal, error) {
 	if err := json.Unmarshal(data, &record); err != nil {
 		return record, fmt.Errorf("decode rename journal: %w", err)
 	}
-	if record.Version != journalVersion {
+	switch record.Version {
+	case journalVersion:
+	case untrackedVersion:
+		record.Version = journalVersion
+		if record.State == "pending" {
+			inferPlaced(record.Ops)
+		}
+	default:
 		return record, fmt.Errorf("unsupported rename journal version %d", record.Version)
 	}
 	return record, nil
@@ -266,9 +322,6 @@ func (manager *Manager) writeJournal(record journal) error {
 	}
 	temp := manager.journalPath + ".tmp"
 	if err := os.WriteFile(temp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Remove(manager.journalPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return os.Rename(temp, manager.journalPath)
