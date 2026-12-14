@@ -161,7 +161,8 @@ func (manager *Manager) prepare(operations []Operation, mode string) (journal, e
 	for _, operation := range operations {
 		from, _ := filepath.Abs(operation.From)
 		to, _ := filepath.Abs(operation.To)
-		if samePath(from, to) {
+		// Compared exactly: changing only the case is a rename on Windows too.
+		if from == to {
 			continue
 		}
 		temp, err := temporaryPath(filepath.Dir(from))

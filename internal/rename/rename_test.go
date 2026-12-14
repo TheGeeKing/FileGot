@@ -86,6 +86,22 @@ func TestNoChangeRefused(t *testing.T) {
 	}
 }
 
+func TestApplyAndUndoCaseChange(t *testing.T) {
+	root := t.TempDir()
+	from := filepath.Join(root, "dune.mkv")
+	writeFile(t, from, "movie")
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+
+	if err := manager.Apply([]Operation{{From: from, To: filepath.Join(root, "Dune.mkv")}}); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, root, map[string]string{"Dune.mkv": "movie"})
+	if err := manager.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, root, map[string]string{"dune.mkv": "movie"})
+}
+
 func TestDuplicateSourceRefused(t *testing.T) {
 	root := t.TempDir()
 	from := filepath.Join(root, "same.mkv")
