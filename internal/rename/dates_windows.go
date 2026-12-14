@@ -11,7 +11,8 @@ import (
 
 func creationTime(info fs.FileInfo) (time.Time, bool) {
 	data, ok := info.Sys().(*syscall.Win32FileAttributeData)
-	if !ok {
+	// Zero means that the filesystem does not keep a creation time.
+	if !ok || data.CreationTime == (syscall.Filetime{}) {
 		return time.Time{}, false
 	}
 	return time.Unix(0, data.CreationTime.Nanoseconds()), true
