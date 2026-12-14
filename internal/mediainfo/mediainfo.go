@@ -167,8 +167,9 @@ func bindings(metadata Metadata) map[string]string {
 	set("audioLanguages", languages(metadata.Audio))
 	set("textLanguages", languages(metadata.Text))
 
-	if milliseconds, err := strconv.ParseFloat(metadata.Media["Duration"], 64); err == nil {
-		duration := time.Duration(milliseconds * float64(time.Millisecond))
+	// MediaInfo's JSON output gives seconds, unlike its other formats.
+	if length, err := strconv.ParseFloat(metadata.Media["Duration"], 64); err == nil {
+		duration := time.Duration(math.Round(length*1000)) * time.Millisecond
 		seconds := int64(math.Round(duration.Seconds()))
 		result["duration"] = duration.String()
 		result["seconds"] = strconv.FormatInt(seconds, 10)
