@@ -35,3 +35,11 @@ _Avoid_: Probe output
 **Embedded metadata**:
 Descriptive title-provider fields written into a media container when the user opts in. Distinct from technical bindings and from raw media objects.
 _Avoid_: Tags, MediaInfo fields, technical metadata, technical binding
+
+**Rename batch**:
+The files renamed together by one completed operation, kept in the rename history.
+_Avoid_: Journal entry, undo step
+
+**Revert**:
+Giving files of a rename batch their original names again. It may cover the whole batch or only some of its files.
+_Avoid_: Undo last
