@@ -89,3 +89,17 @@ func TestMatchAmbiguousMultiEpisodeRequiresReview(t *testing.T) {
 		t.Fatalf("reviewed name = %q (%s), want %q", resolved[0].Proposed, resolved[0].Message, want)
 	}
 }
+
+func TestResolveRejectsAFileWithoutAnEpisodeNumber(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`{"episodes":[{"id":1,"name":"Special","episode_number":0}]}`))
+	}))
+	defer server.Close()
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+
+	got := engine.Resolve(context.Background(), media.File{Path: "Show.mkv"},
+		media.Candidate{ID: 2, Kind: media.Episode, Title: "Show"}, settings.Defaults())
+	if got.Status != media.Error || got.Proposed != "" {
+		t.Fatalf("file = %s %q", got.Status, got.Proposed)
+	}
+}
