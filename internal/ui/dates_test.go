@@ -75,3 +75,54 @@ func TestRenameSetsFileDatesOnlyWhenEnabled(t *testing.T) {
 		}
 	}
 }
+
+func TestOrganizeSetsDatesAndHistoryRestoresThem(t *testing.T) {
+	application, movieRoot, tvRoot := organizeFixture(t, true, true)
+	options := application.settings.Load()
+	options.SetFileDates = true
+	if err := application.settings.Save(options); err != nil {
+		t.Fatal(err)
+	}
+	application.files[0].Candidate.ReleaseDate = "2021-09-15"
+	application.files[1].Candidate.AirDate = "2020-02-03"
+	original := time.Date(2022, 6, 15, 8, 30, 0, 0, time.UTC)
+	sources := []string{application.files[0].Path, application.files[1].Path}
+	for _, path := range sources {
+		if err := os.Chtimes(path, original, original); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertDate := func(path string, want time.Time) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.ModTime().Equal(want) {
+			t.Errorf("%s modified %v, want %v", path, info.ModTime(), want)
+		}
+	}
+
+	operations, _, err := application.organizeOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.applyOperations(operations, organizeWording)
+	application.tasks.Wait()
+
+	assertDate(filepath.Join(movieRoot, "Dune (2021)", "Dune (2021).mkv"), time.Date(2021, 9, 15, 12, 0, 0, 0, time.Local))
+	assertDate(filepath.Join(tvRoot, "Show (2020)", "Season 01", "Show - S01E02 - Two.mkv"), time.Date(2020, 2, 3, 12, 0, 0, 0, time.Local))
+	if want := "Organized 2 file(s). History can revert them. Set the date of 2 file(s)."; application.status.Text != want {
+		t.Errorf("status = %q, want %q", application.status.Text, want)
+	}
+
+	batches, err := application.renamer.History()
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.revertFiles(batches[0], []int{0, 1})
+	application.tasks.Wait()
+	for _, path := range sources {
+		assertDate(path, original)
+	}
+}
