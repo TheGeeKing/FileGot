@@ -1,0 +1,316 @@
+package rename
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// libraryFixture returns two downloaded episodes, an empty library root, and
+// the operations that organize them.
+func libraryFixture(t *testing.T) (base string, operations []Operation) {
+	t.Helper()
+	base = t.TempDir()
+	downloads, library := filepath.Join(base, "downloads"), filepath.Join(base, "TV")
+	for _, directory := range []string{downloads, library} {
+		if err := os.Mkdir(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for index, content := range []string{"first", "second"} {
+		from := filepath.Join(downloads, fmt.Sprintf("e%d.mkv", index+1))
+		writeFile(t, from, content)
+		operations = append(operations, Operation{
+			From: from, Root: library,
+			To: filepath.Join(library, "Show (2020)", "Season 01", fmt.Sprintf("Show - S01E0%d.mkv", index+1)),
+		})
+	}
+	return base, operations
+}
+
+// tree maps every path below base to its content, and directories to "/".
+func tree(t *testing.T, base string) map[string]string {
+	t.Helper()
+	found := make(map[string]string)
+	err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == base {
+			return err
+		}
+		relative, err := filepath.Rel(base, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			found[filepath.ToSlash(relative)] = "/"
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		found[filepath.ToSlash(relative)] = string(content)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func assertTree(t *testing.T, base string, want map[string]string) {
+	t.Helper()
+	if got := tree(t, base); !maps.Equal(got, want) {
+		t.Fatalf("tree = %v, want %v", got, want)
+	}
+}
+
+var (
+	downloaded = map[string]string{
+		"TV": "/", "downloads": "/", "downloads/e1.mkv": "first", "downloads/e2.mkv": "second",
+	}
+	organized = map[string]string{
+		"downloads": "/", "TV": "/", "TV/Show (2020)": "/", "TV/Show (2020)/Season 01": "/",
+		"TV/Show (2020)/Season 01/Show - S01E01.mkv": "first",
+		"TV/Show (2020)/Season 01/Show - S01E02.mkv": "second",
+	}
+)
+
+func TestOrganizeAndUndo(t *testing.T) {
+	base, operations := libraryFixture(t)
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+
+	if err := manager.Check(operations); err != nil {
+		t.Fatal(err)
+	}
+	assertTree(t, base, downloaded)
+
+	if err := manager.Apply(operations); err != nil {
+		t.Fatal(err)
+	}
+	assertTree(t, base, organized)
+
+	// Undo works from the journal alone, after a restart.
+	if err := undoLast(NewManager(manager.journalPath)); err != nil {
+		t.Fatal(err)
+	}
+	assertTree(t, base, downloaded)
+}
+
+func TestUndoOrganizeKeepsWhatIsNotItsOwn(t *testing.T) {
+	base, operations := libraryFixture(t)
+	if err := os.Mkdir(filepath.Join(base, "TV", "Show (2020)"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	if err := manager.Apply(operations); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(base, "TV", "Show (2020)", "Season 01", "poster.jpg"), "art")
+	// The emptied source folder was tidied away.
+	if err := os.Remove(filepath.Join(base, "downloads")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := undoLast(manager); err != nil {
+		t.Fatal(err)
+	}
+	want := maps.Clone(downloaded)
+	want["TV/Show (2020)"] = "/"
+	want["TV/Show (2020)/Season 01"] = "/"
+	want["TV/Show (2020)/Season 01/poster.jpg"] = "art"
+	assertTree(t, base, want)
+}
+
+func TestOrganizePreflightChangesNothing(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, base string, operations []Operation, manager *Manager){
+		"missing root": func(t *testing.T, base string, operations []Operation, _ *Manager) {
+			operations[1].Root = filepath.Join(base, "missing")
+			operations[1].To = filepath.Join(base, "missing", "e2.mkv")
+		},
+		"relative root": func(_ *testing.T, _ string, operations []Operation, _ *Manager) {
+			operations[1].Root = "TV"
+		},
+		"root is a file": func(_ *testing.T, _ string, operations []Operation, _ *Manager) {
+			operations[1].Root = operations[0].From
+		},
+		"outside the root": func(_ *testing.T, base string, operations []Operation, _ *Manager) {
+			operations[1].To = filepath.Join(base, "TV", "..", "escaped.mkv")
+		},
+		"file in place of a folder": func(t *testing.T, base string, operations []Operation, _ *Manager) {
+			writeFile(t, filepath.Join(base, "TV", "Blocked"), "file")
+			operations[1].To = filepath.Join(base, "TV", "Blocked", "e2.mkv")
+		},
+		"existing destination": func(t *testing.T, _ string, operations []Operation, _ *Manager) {
+			if err := os.MkdirAll(filepath.Dir(operations[1].To), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, operations[1].To, "kept")
+		},
+		"duplicate destination": func(_ *testing.T, _ string, operations []Operation, _ *Manager) {
+			operations[1].To = operations[0].To
+		},
+		"other filesystem": func(_ *testing.T, base string, _ []Operation, manager *Manager) {
+			manager.volume = func(directory string) (uint64, error) {
+				if samePath(directory, filepath.Join(base, "TV")) {
+					return 2, nil
+				}
+				return 1, nil
+			}
+		},
+		"no root": func(_ *testing.T, _ string, operations []Operation, _ *Manager) {
+			operations[1].Root = ""
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, operations := libraryFixture(t)
+			manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+			spoil(t, base, operations, manager)
+			before := tree(t, base)
+
+			if err := manager.Check(operations); err == nil {
+				t.Error("Check accepted the batch")
+			}
+			if err := manager.Apply(operations); err == nil {
+				t.Fatal("Apply accepted the batch")
+			}
+			assertTree(t, base, before)
+			if manager.HasPendingRecovery() || hasUndo(manager) {
+				t.Fatal("a refused batch left a journal")
+			}
+		})
+	}
+}
+
+func TestFailedOrganizeRestoresEverything(t *testing.T) {
+	// Two files take two staging renames, then two into the library.
+	for failing := 1; failing <= 4; failing++ {
+		t.Run(fmt.Sprintf("rename %d fails", failing), func(t *testing.T) {
+			base, operations := libraryFixture(t)
+			manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+			realRename, calls := manager.rename, 0
+			manager.rename = func(from, to string) error {
+				calls++
+				if calls == failing {
+					return errors.New("forced failure")
+				}
+				return realRename(from, to)
+			}
+			if err := manager.Apply(operations); err == nil {
+				t.Fatal("forced failure should be returned")
+			}
+			assertTree(t, base, downloaded)
+			if manager.HasPendingRecovery() {
+				t.Fatal("a fully reverted batch should not need recovery")
+			}
+		})
+	}
+}
+
+// crashAfter makes every rename beyond the first completed ones fail, the
+// rollback included.
+func crashAfter(manager *Manager, completed int) {
+	realRename, calls := manager.rename, 0
+	manager.rename = func(from, to string) error {
+		calls++
+		if calls > completed {
+			return errors.New("crashed")
+		}
+		return realRename(from, to)
+	}
+}
+
+func TestRecoverOrganizeInterruptedAtEveryStep(t *testing.T) {
+	for completed := 0; completed < 4; completed++ {
+		t.Run(fmt.Sprintf("after %d renames", completed), func(t *testing.T) {
+			base, operations := libraryFixture(t)
+			crashed := NewManager(filepath.Join(t.TempDir(), "history.json"))
+			crashAfter(crashed, completed)
+			if err := crashed.Apply(operations); err == nil {
+				t.Fatal("crash should be returned")
+			}
+			// Nothing is left to restore at zero renames, only folders.
+			restarted := NewManager(crashed.journalPath)
+			if restarted.HasPendingRecovery() {
+				if err := restarted.Recover(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertTree(t, base, downloaded)
+		})
+	}
+}
+
+func TestRecoverOrganizeAfterSourceFolderRemoved(t *testing.T) {
+	base, operations := libraryFixture(t)
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	if err := manager.Apply(operations); err != nil {
+		t.Fatal(err)
+	}
+	// A crash before the batch was marked applied, then the emptied source
+	// folder is tidied away.
+	stored, err := manager.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := stored.Batches[0]
+	stored.Batches = nil
+	stored.Pending = &transaction{Mode: modeApply, BatchID: batch.ID, CreatedDirs: batch.CreatedDirs}
+	for _, file := range batch.Files {
+		stored.Pending.Ops = append(stored.Pending.Ops, journalOperation{
+			From: file.From, Temp: file.From + ".tmp", To: file.To, Placed: true,
+		})
+	}
+	if err := manager.save(stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(base, "downloads")); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	assertTree(t, base, downloaded)
+}
+
+func TestInterruptedUndoOfOrganizeCanBeRetried(t *testing.T) {
+	for completed := 0; completed < 4; completed++ {
+		t.Run(fmt.Sprintf("after %d renames", completed), func(t *testing.T) {
+			base, operations := libraryFixture(t)
+			manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+			if err := manager.Apply(operations); err != nil {
+				t.Fatal(err)
+			}
+			crashed := NewManager(manager.journalPath)
+			crashAfter(crashed, completed)
+			if err := undoLast(crashed); err == nil {
+				t.Fatal("crash should be returned")
+			}
+
+			restarted := NewManager(manager.journalPath)
+			if restarted.HasPendingRecovery() {
+				if err := restarted.Recover(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertTree(t, base, organized)
+			if err := undoLast(restarted); err != nil {
+				t.Fatal(err)
+			}
+			assertTree(t, base, downloaded)
+		})
+	}
+}
+
+func TestVolumeIDMatchesWithinOneFilesystem(t *testing.T) {
+	base := t.TempDir()
+	nested := filepath.Join(base, "nested")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outer, outerErr := volumeID(base)
+	inner, innerErr := volumeID(nested)
+	if outerErr != nil || innerErr != nil || outer != inner {
+		t.Fatalf("volumeID = %d, %v and %d, %v", outer, outerErr, inner, innerErr)
+	}
+}
