@@ -965,7 +965,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 
 	for localIndex := 0; localIndex < len(application.files); localIndex++ {
 		local := application.files[localIndex]
-		episode, found := leadingEpisodeNumber(local.Path)
+		episode, found := leadingEpisodeNumber(local)
 		if local.Imported || local.Path == "" || local.Parsed.MultiEpisode || !found {
 			continue
 		}
@@ -987,7 +987,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 
 		matchingLocals := 0
 		for _, candidate := range application.files {
-			candidateEpisode, candidateFound := leadingEpisodeNumber(candidate.Path)
+			candidateEpisode, candidateFound := leadingEpisodeNumber(candidate)
 			if !candidate.Imported && !candidate.Parsed.MultiEpisode && candidateFound && candidateEpisode == episode {
 				matchingLocals++
 			}
@@ -1038,8 +1038,17 @@ func (application *Application) reconcileExpectedEpisodes() {
 	}
 }
 
-func leadingEpisodeNumber(path string) (int, bool) {
-	filename := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+// hasEpisodeIdentifier reports whether the filename gives both a season and an
+// episode, so that any other number in it belongs to the title.
+func hasEpisodeIdentifier(file media.File) bool {
+	return file.Parsed.Kind == media.Episode && file.Parsed.ShowEpisode == 0
+}
+
+func leadingEpisodeNumber(file media.File) (int, bool) {
+	if hasEpisodeIdentifier(file) {
+		return 0, false
+	}
+	filename := strings.TrimSuffix(filepath.Base(file.Path), filepath.Ext(file.Path))
 	match := leadingEpisodeNumberPattern.FindStringSubmatch(filename)
 	if match == nil {
 		return 0, false
@@ -1051,6 +1060,9 @@ func leadingEpisodeNumber(path string) (int, bool) {
 func showEpisodeNumber(file media.File) (int, bool) {
 	if file.Parsed.ShowEpisode > 0 {
 		return file.Parsed.ShowEpisode, true
+	}
+	if hasEpisodeIdentifier(file) {
+		return 0, false
 	}
 	filename := strings.TrimSuffix(filepath.Base(file.Path), filepath.Ext(file.Path))
 	if match := leadingShowEpisodeNumberPattern.FindStringSubmatch(filename); match != nil {

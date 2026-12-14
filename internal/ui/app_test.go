@@ -581,6 +581,25 @@ func TestImportEpisodesLeavesAmbiguousFilesUnpaired(t *testing.T) {
 	}
 }
 
+func TestNumberInTitleDoesNotOverrideEpisodeIdentifier(t *testing.T) {
+	for name, episode := range map[string]tmdb.Episode{
+		"24.S01E03.mkv":         {Name: "Midnight", SeasonNumber: 2, EpisodeNumber: 24},
+		"100.Things.S01E03.mkv": {Name: "Later", SeasonNumber: 2, EpisodeNumber: 7, ShowEpisode: 100},
+	} {
+		t.Run(name, func(t *testing.T) {
+			application := newTestApplication(t)
+			path := filepath.Join("media", name)
+			application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
+
+			importTestEpisodes(t, application, 42, "Show", episode)
+
+			if application.files[0].IsEpisodePairing() {
+				t.Fatalf("S01E03 was paired with S%02dE%02d", application.files[0].Candidate.Season, application.files[0].Candidate.Episode)
+			}
+		})
+	}
+}
+
 func TestEpisodeIdentifierPairingPrecedesConflictingExactTitle(t *testing.T) {
 	application := newTestApplication(t)
 	application.files = []media.File{{
