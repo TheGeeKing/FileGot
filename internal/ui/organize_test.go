@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"fyne.io/fyne/v2/test"
+
 	"github.com/TheGeeKing/FileGot/internal/media"
 )
 
@@ -123,5 +125,67 @@ func TestOrganizeReportsInvalidLibraryWithoutMoving(t *testing.T) {
 		if _, err := os.Stat(file.Path); err != nil {
 			t.Fatalf("a source file was affected: %v", err)
 		}
+	}
+}
+
+func TestConfirmedOrganizeMovesAndCanBeReverted(t *testing.T) {
+	application, movieRoot, tvRoot := organizeFixture(t, true, true)
+	sources := []string{application.files[0].Path, application.files[1].Path}
+
+	application.confirmOrganize()
+	// Confirming waits for the operation in progress, and the test for both.
+	application.busy = true
+	confirmDialog(t, application)
+	if len(application.queued) != 1 {
+		t.Fatalf("%d actions are waiting, want the organize batch", len(application.queued))
+	}
+	application.busy = false
+	organize := application.queued[0]
+	application.queued = nil
+	organize()
+	application.tasks.Wait()
+
+	for _, path := range []string{
+		filepath.Join(movieRoot, "Dune (2021)", "Dune (2021).mkv"),
+		filepath.Join(tvRoot, "Show (2020)", "Season 01", "Show - S01E02 - Two.mkv"),
+	} {
+		if _, err := os.Stat(path); err != nil {
+			t.Error(err)
+		}
+	}
+	batches, err := application.renamer.History()
+	if err != nil || len(batches) != 1 || len(application.files) != 0 {
+		t.Fatalf("history = %#v, %v; files = %#v", batches, err, application.files)
+	}
+
+	application.showBatch(batches[0].ID)
+	test.Tap(overlayButton(t, application, "Revert All"))
+	confirmDialog(t, application)
+	application.tasks.Wait()
+
+	for _, path := range sources {
+		if _, err := os.Stat(path); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, root := range []string{movieRoot, tvRoot} {
+		if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+			t.Errorf("%s still holds %v, %v", root, left, err)
+		}
+	}
+}
+
+func TestFailedRenameLeavesExpectedEpisodesAlone(t *testing.T) {
+	application, _, _ := organizeFixture(t, true, true)
+	application.files = append(application.files, media.File{Imported: true, Status: media.Expected})
+	if err := os.Remove(application.files[0].Path); err != nil {
+		t.Fatal(err)
+	}
+
+	application.applyRename()
+	application.tasks.Wait()
+
+	if application.files[0].Status != media.Error || application.files[2].Status != media.Expected {
+		t.Fatalf("files = %#v", application.files)
 	}
 }
