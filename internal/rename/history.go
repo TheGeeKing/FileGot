@@ -27,6 +27,8 @@ type File struct {
 	To   string `json:"to"`
 	// RevertedAt is when the file was put back at From.
 	RevertedAt *time.Time `json:"reverted_at,omitempty"`
+	// Dates is nil for a file whose timestamps the batch did not change.
+	Dates *fileDates `json:"dates,omitempty"`
 	// Problem says why the file cannot be reverted now. Only Inspect fills it in.
 	Problem string `json:"-"`
 }
@@ -71,7 +73,8 @@ func (manager *Manager) Inspect(id string) (Batch, error) {
 }
 
 // Revert puts the files at the given positions of a batch back under their
-// original names. If any of them cannot safely be reverted, none is.
+// original names. If any of them cannot safely be reverted, none is. With
+// ErrDatesNotRestored the files are back, but not every timestamp is.
 func (manager *Manager) Revert(id string, files []int) error {
 	stored, err := manager.load()
 	if err != nil {
@@ -110,15 +113,23 @@ func (manager *Manager) Revert(id string, files []int) error {
 	if err != nil {
 		return err
 	}
+	// The journal keeps the dates, so that recovery can set them again.
+	for position := range ops {
+		for _, file := range files {
+			if ops[position].From == batch.Files[file].To {
+				ops[position].Dates = batch.Files[file].Dates
+			}
+		}
+	}
 	stored.Pending = &transaction{
 		Mode: modeRevert, CreatedAt: time.Now().UTC(), Ops: ops, BatchID: id, Reverting: files,
 		CreatedDirs: directories,
 	}
-	if err := manager.run(stored); err != nil {
-		return err
+	err = manager.run(stored)
+	if err == nil || errors.Is(err, ErrDatesNotRestored) {
+		manager.removeLeftDirectories(operations)
 	}
-	manager.removeLeftDirectories(operations)
-	return nil
+	return err
 }
 
 // problems says why files of the batch at index cannot be reverted together.

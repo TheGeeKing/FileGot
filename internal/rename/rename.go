@@ -23,6 +23,10 @@ type Operation struct {
 	// Root is the library folder to move the file into. Without it To has to
 	// stay in the directory of From.
 	Root string
+	// Date is the timestamp ApplyDates gives the file; zero leaves it alone.
+	Date time.Time
+	// SetCreation extends Date to the creation time, where that can be set.
+	SetCreation bool
 	// restore lets Revert move a file back to another directory.
 	restore bool
 }
@@ -34,6 +38,8 @@ type journalOperation struct {
 	// Placed means that the file is at To when it is not at Temp, rather than at
 	// From. Names alone cannot tell: one file's To may be another one's From.
 	Placed bool `json:"placed,omitempty"`
+	// Dates is nil for a file whose timestamps are not changed.
+	Dates *fileDates `json:"dates,omitempty"`
 }
 
 // transaction is the batch of moves in progress. It is dropped once the moves
@@ -59,10 +65,11 @@ type Manager struct {
 	journalPath string
 	rename      func(string, string) error
 	volume      func(string) (uint64, error)
+	setTimes    func(path string, modified, created time.Time) error
 }
 
 func NewManager(journalPath string) *Manager {
-	return &Manager{journalPath: journalPath, rename: os.Rename, volume: volumeID}
+	return &Manager{journalPath: journalPath, rename: os.Rename, volume: volumeID, setTimes: setFileTimes}
 }
 
 func (manager *Manager) HasPendingRecovery() bool {
@@ -107,7 +114,8 @@ func (manager *Manager) Apply(operations []Operation) error {
 	return manager.run(stored)
 }
 
-// run carries out the pending transaction of stored.
+// run carries out the pending transaction of stored. It returns
+// ErrDatesNotRestored if a revert is complete except for some timestamps.
 func (manager *Manager) run(stored history) error {
 	if err := manager.save(stored); err != nil {
 		return fmt.Errorf("write rename journal: %w", err)
@@ -115,13 +123,17 @@ func (manager *Manager) run(stored history) error {
 	if err := manager.execute(stored); err != nil {
 		return err
 	}
+	var datesErr error
+	if stored.Pending.Mode == modeRevert {
+		datesErr = manager.restoreDates(stored.Pending.Ops)
+	}
 	if err := manager.save(stored.committed(time.Now().UTC())); err != nil {
 		return errors.Join(
 			fmt.Errorf("history could not be saved, so the rename is rolled back: %w", err),
 			manager.abort(stored),
 		)
 	}
-	return nil
+	return datesErr
 }
 
 // Recover puts the files of an interrupted operation back where they were
@@ -170,7 +182,11 @@ func (manager *Manager) prepare(operations []Operation) ([]journalOperation, []s
 		if err != nil {
 			return nil, nil, err
 		}
-		ops = append(ops, journalOperation{From: from, Temp: temp, To: to})
+		dates, err := readDates(from, operation)
+		if err != nil {
+			return nil, nil, err
+		}
+		ops = append(ops, journalOperation{From: from, Temp: temp, To: to, Dates: dates})
 	}
 	return ops, directories, nil
 }
