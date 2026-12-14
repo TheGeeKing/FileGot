@@ -44,6 +44,7 @@ type Candidate struct {
 	SeriesYear           int
 	Season               int
 	Episode              int
+	Episodes             []int // set when one file holds several episodes
 	EpisodeTMDBID        int
 	EpisodeTitle         string
 	OriginalEpisodeTitle string

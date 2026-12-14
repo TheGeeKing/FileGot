@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -54,7 +55,7 @@ func Format(pattern, originalPath string, candidate Candidate) (string, error) {
 		"{series}":        candidate.Title,
 		"{series_year}":   number(candidate.SeriesYear),
 		"{season}":        fmt.Sprintf("%02d", candidate.Season),
-		"{episode}":       fmt.Sprintf("%02d", candidate.Episode),
+		"{episode}":       episodeNumbers(candidate),
 		"{episode_title}": candidate.EpisodeTitle,
 	}
 	name := pattern
@@ -72,6 +73,46 @@ func Format(pattern, originalPath string, candidate Candidate) (string, error) {
 	}
 
 	return finishName(name, originalPath)
+}
+
+// episodeNumbers renders the episodes of a file without the leading E: "03",
+// "01-E03" for consecutive episodes, or "01E03" for separate ones, so that the
+// new name names exactly the same episodes.
+func episodeNumbers(candidate Candidate) string {
+	episodes := candidate.Episodes
+	if len(episodes) < 2 {
+		return fmt.Sprintf("%02d", candidate.Episode)
+	}
+	if consecutive(episodes) {
+		return fmt.Sprintf("%02d-E%02d", episodes[0], episodes[len(episodes)-1])
+	}
+	numbers := make([]string, len(episodes))
+	for index, episode := range episodes {
+		numbers[index] = fmt.Sprintf("%02d", episode)
+	}
+	return strings.Join(numbers, "E")
+}
+
+// seasonByEpisode renders the 1x form: "1x03", "1x01-1x03", or "1x01x03" for
+// separate episodes, which FileGot deliberately does not read back.
+func seasonByEpisode(candidate Candidate) string {
+	episodes := candidate.Episodes
+	if len(episodes) < 2 {
+		return fmt.Sprintf("%dx%02d", candidate.Season, candidate.Episode)
+	}
+	if consecutive(episodes) {
+		return fmt.Sprintf("%dx%02d-%dx%02d", candidate.Season, episodes[0],
+			candidate.Season, episodes[len(episodes)-1])
+	}
+	name := strconv.Itoa(candidate.Season)
+	for _, episode := range episodes {
+		name += fmt.Sprintf("x%02d", episode)
+	}
+	return name
+}
+
+func consecutive(episodes []int) bool {
+	return episodes[len(episodes)-1]-episodes[0] == len(episodes)-1
 }
 
 func finishName(name, originalPath string) (string, error) {
