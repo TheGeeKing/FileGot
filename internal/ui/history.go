@@ -42,7 +42,7 @@ func (application *Application) historyMenu() (*fyne.Menu, error) {
 		return nil, err
 	}
 	if len(batches) == 0 {
-		empty := fyne.NewMenuItem("No completed renames yet", nil)
+		empty := fyne.NewMenuItem("Nothing renamed or organized yet", nil)
 		empty.Disabled = true
 		return fyne.NewMenu("History", empty), nil
 	}
@@ -80,6 +80,19 @@ func fileState(file rename.File) string {
 	default:
 		return "Can be reverted"
 	}
+}
+
+// moved reports whether the batch moved file to another folder.
+func moved(file rename.File) bool {
+	return pathKey(filepath.Dir(file.From)) != pathKey(filepath.Dir(file.To))
+}
+
+// fileFolders names the original folder of a file, and the one it was moved to.
+func fileFolders(file rename.File) string {
+	if moved(file) {
+		return filepath.Dir(file.From) + " → " + filepath.Dir(file.To)
+	}
+	return filepath.Dir(file.From)
 }
 
 // showBatch lists the files of a batch and lets the user pick some to revert.
@@ -133,7 +146,7 @@ func (application *Application) showBatch(id string) {
 			check := objects[1].(*widget.Check)
 			file := batch.Files[row]
 			labels[0].(*widget.Label).SetText(filepath.Base(file.To) + " (was " + filepath.Base(file.From) + ")")
-			labels[1].(*widget.Label).SetText(fileState(file) + " — " + filepath.Dir(file.From))
+			labels[1].(*widget.Label).SetText(fileState(file) + " — " + fileFolders(file))
 			// Rows are reused, so the handler of the previous file has to go first.
 			check.OnChanged = nil
 			check.SetChecked(selected[row])
@@ -150,7 +163,7 @@ func (application *Application) showBatch(id string) {
 	)
 
 	batchDialog = dialog.NewCustomWithoutButtons(
-		"Rename batch of "+batch.CompletedAt.Local().Format(historyTimeFormat), list, application.window,
+		"Batch of "+batch.CompletedAt.Local().Format(historyTimeFormat), list, application.window,
 	)
 	batchDialog.SetButtons([]fyne.CanvasObject{
 		widget.NewButton("Close", func() { batchDialog.Hide() }), revertSelected, revertAll,
@@ -173,6 +186,9 @@ func (application *Application) confirmRevert(
 	batchDialog dialog.Dialog, batch rename.Batch, files []int, skipped int,
 ) {
 	message := fmt.Sprintf("Restore the original names of %d file(s)?", len(files))
+	if slices.ContainsFunc(files, func(index int) bool { return moved(batch.Files[index]) }) {
+		message = fmt.Sprintf("Move %d file(s) back to their original folders and names?", len(files))
+	}
 	if skipped > 0 {
 		message += fmt.Sprintf("\n%d file(s) cannot be reverted and will be left as they are.", skipped)
 	}
