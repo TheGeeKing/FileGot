@@ -1251,6 +1251,9 @@ func (application *Application) pairExpected(localIndex, expectedIndex int) erro
 	if local.Path == "" || !expected.IsExpectedEpisode() {
 		return fmt.Errorf("choose a local file and an unpaired expected episode")
 	}
+	if local.Parsed.MultiEpisode {
+		return fmt.Errorf("a multi-episode file cannot be paired with a single expected episode")
+	}
 
 	options := application.settings.Load()
 	if local.IsEpisodePairing() {
@@ -1639,7 +1642,7 @@ func (application *Application) reviewSelected() {
 	for _, candidate := range application.files {
 		hasExpectedEpisodes = hasExpectedEpisodes || candidate.IsExpectedEpisode()
 	}
-	if hasExpectedEpisodes {
+	if hasExpectedEpisodes && !file.Parsed.MultiEpisode {
 		pairButton := widget.NewButton("Expected Episodes…", func() {
 			reviewDialog.Hide()
 			application.reviewExpectedPairing(index)
