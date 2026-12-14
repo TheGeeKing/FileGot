@@ -43,9 +43,9 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 		parsed := Parse(absolute)
 		status := Unmatched
 		message := ""
-		if parsed.MultiEpisode {
+		if parsed.Problem != "" {
 			status = Unsupported
-			message = "multi-episode files are not supported yet"
+			message = parsed.Problem
 		}
 		files = append(files, File{Path: absolute, Parsed: parsed, Status: status, Message: message})
 		return nil

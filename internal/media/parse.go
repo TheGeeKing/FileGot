@@ -12,7 +12,6 @@ import (
 )
 
 var (
-	multiEpisodePattern  = regexp.MustCompile(`(?i)\bs(\d{1,2})[\s._-]*e(\d{1,4})(?:(?:[\s._-]*e\d{1,4})+|-\d{2,3}\b)`)
 	seasonEpisodePattern = regexp.MustCompile(`(?i)^(.*?)[\s._-]*s(\d{1,2})[\s._-]*e(\d{1,4})(?:\b|[\s._-])`)
 	xEpisodePattern      = regexp.MustCompile(`(?i)^(.*?)[\s._-]+(\d{1,2})x(\d{1,3})(?:\b|[\s._-])`)
 	showEpisodePattern   = regexp.MustCompile(`(?i)^(.*?)[\s._-]+e(\d{1,4})(?:$|[\s._-])`)
@@ -62,17 +61,17 @@ var uppercaseLanguageTags = map[string]struct{}{
 func Parse(path string) Parsed {
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 
-	if match := multiEpisodePattern.FindStringSubmatch(base); match != nil {
-		query, year := filenameTitleAndYear(base[:strings.Index(strings.ToLower(base), strings.ToLower(match[0]))])
+	if found, ok := findMultiEpisode(base); ok {
+		query, year := filenameTitleAndYear(base[:found.start])
 		query, year = parentFallback(path, query, year)
-		return Parsed{
-			Kind:         Episode,
-			Query:        query,
-			Year:         year,
-			Season:       atoi(match[1]),
-			Episode:      atoi(match[2]),
-			MultiEpisode: true,
+		parsed := Parsed{
+			Kind: Episode, Query: query, Year: year, Season: found.season,
+			Episodes: found.episodes, MultiEpisode: true, Problem: found.problem,
 		}
+		if len(found.episodes) > 0 {
+			parsed.Episode = found.episodes[0]
+		}
+		return parsed
 	}
 
 	for _, pattern := range []*regexp.Regexp{seasonEpisodePattern, xEpisodePattern} {
