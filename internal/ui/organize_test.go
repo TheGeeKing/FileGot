@@ -160,7 +160,13 @@ func TestConfirmedOrganizeMovesAndCanBeReverted(t *testing.T) {
 	}
 
 	application.showBatch(batches[0].ID)
+	if !dialogShows(application, filepath.Dir(sources[0])+" → "+filepath.Join(movieRoot, "Dune (2021)")) {
+		t.Error("the folders of the moved file are not shown")
+	}
 	test.Tap(overlayButton(t, application, "Revert All"))
+	if !dialogShows(application, "original folders") {
+		t.Error("the confirmation does not mention the move")
+	}
 	confirmDialog(t, application)
 	application.tasks.Wait()
 
