@@ -7,6 +7,14 @@ on:
         description: Release tag (for example v0.1.2)
         required: true
         type: string
+  # Finish a draft release whose build failed: release-please does not report
+  # release_created again for a release that exists.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the draft release to build and publish (for example v0.1.2)
+        required: true
+        type: string
 
 permissions:
   contents: read
