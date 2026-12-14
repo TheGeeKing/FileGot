@@ -477,6 +477,31 @@ func TestResolveMovieEnrichPrefersTheatricalDateWithoutChangingYear(t *testing.T
 	}
 }
 
+func TestFileDatesUseOnlyTheatricalRegionalDates(t *testing.T) {
+	for _, test := range []struct{ name, dates, primary, want string }{
+		{"theatrical", `{"release_date":"1960-09-10T00:00:00.000Z","type":3}`, "1960-06-16", "1960-09-10"},
+		{"later disc", `{"release_date":"2010-05-04T00:00:00.000Z","type":5}`, "1960-06-16", "1960-06-16"},
+		{"disc without primary date", `{"release_date":"2010-05-04T00:00:00.000Z","type":5}`, "", "2010-05-04"},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path != "/movie/1/release_dates" {
+				t.Errorf("%s: unneeded request %s", test.name, request.URL.Path)
+			}
+			_, _ = writer.Write([]byte(`{"results":[{"iso_3166_1":"US","release_dates":[` + test.dates + `]}]}`))
+		}))
+		options := settings.Defaults()
+		options.SetFileDates = true
+		engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+		file := engine.Resolve(context.Background(), media.File{Path: "movie.mkv"}, media.Candidate{
+			ID: 1, Kind: media.Movie, Title: "Movie", Year: 1960, ReleaseDate: test.primary,
+		}, options)
+		server.Close()
+		if file.Candidate.ReleaseDate != test.want {
+			t.Errorf("%s: release date = %q, want %q", test.name, file.Candidate.ReleaseDate, test.want)
+		}
+	}
+}
+
 func TestResolveLoadsEmbeddedMetadataDatesAndEpisodeDetails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
