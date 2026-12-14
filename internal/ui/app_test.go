@@ -350,7 +350,7 @@ func TestReviewParsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := media.Parsed{Kind: media.Episode, Query: "The Last of Us", Year: 2023, Season: 1, Episode: 3}
-	if parsed != want {
+	if !reflect.DeepEqual(parsed, want) {
 		t.Fatalf("reviewParsed() = %#v, want %#v", parsed, want)
 	}
 

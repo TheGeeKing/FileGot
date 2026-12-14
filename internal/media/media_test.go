@@ -3,6 +3,7 @@ package media
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -171,7 +172,7 @@ func TestParse(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := Parse(test.path); got != test.want {
+			if got := Parse(test.path); !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("Parse(%q) = %#v, want %#v", test.path, got, test.want)
 			}
 		})
@@ -214,7 +215,7 @@ func TestIDHint(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.path, func(t *testing.T) {
 			got, ok := IDHint(test.path)
-			if ok != test.ok || got != test.want {
+			if ok != test.ok || !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("IDHint(%q) = %#v, %t; want %#v, %t", test.path, got, ok, test.want, test.ok)
 			}
 		})
@@ -406,7 +407,7 @@ func TestAdvancedTemplateHelpers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != test.want {
+			if !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("FormatAdvanced() = %q, want %q", got, test.want)
 			}
 		})
