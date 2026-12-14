@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,7 +46,7 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 		}
 		if files[index].Parsed.Kind == media.Episode {
 			if !grouped[index] {
-				group := EpisodeGroupIndices(files, index)
+				group := relatedEpisodeIndices(files, index)
 				tvGroups = append(tvGroups, group)
 				for _, member := range group {
 					grouped[member] = true
@@ -91,28 +92,36 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 		wait.Add(1)
 		go func(indices []int) {
 			defer wait.Done()
-			candidates, selected, matchedParsed, automatic, err := matcher.searchEpisodeGroup(ctx, files, indices, options, semaphore)
-			if automatic {
-				for _, index := range indices {
-					files[index].Parsed.Query = matchedParsed.Query
-					files[index].Parsed.Year = matchedParsed.Year
-					withLimit(ctx, semaphore, func() {
-						files[index] = matcher.Resolve(ctx, files[index], selected, options)
-					})
-				}
-				return
-			}
-			for _, index := range indices {
-				files[index].Candidates = candidates
-				if len(candidates) > 0 {
-					files[index].Status = media.Review
-					files[index].Message = "choose a TMDB series"
-				} else if err != nil {
-					setError(&files[index], err)
+			// Files that only share a folder may be different shows, so each title
+			// is searched on its own unless an earlier match covers it.
+			for len(indices) > 0 {
+				titled, others := splitByTitle(files, indices)
+				candidates, selected, matchedParsed, automatic, err := matcher.searchEpisodeGroup(ctx, files, titled, options, semaphore)
+				if automatic {
+					var members []int
+					members, others = splitByCandidate(files, indices, titled[0], selected)
+					for _, index := range members {
+						files[index].Parsed.Query = matchedParsed.Query
+						files[index].Parsed.Year = matchedParsed.Year
+						withLimit(ctx, semaphore, func() {
+							files[index] = matcher.Resolve(ctx, files[index], selected, options)
+						})
+					}
 				} else {
-					files[index].Status = media.Unmatched
-					files[index].Message = "no TMDB results"
+					for _, index := range titled {
+						files[index].Candidates = candidates
+						if len(candidates) > 0 {
+							files[index].Status = media.Review
+							files[index].Message = "choose a TMDB series"
+						} else if err != nil {
+							setError(&files[index], err)
+						} else {
+							files[index].Status = media.Unmatched
+							files[index].Message = "no TMDB results"
+						}
+					}
 				}
+				indices = others
 			}
 		}(indices)
 	}
@@ -239,7 +248,55 @@ func (matcher *Matcher) ResolveGroup(
 	return files
 }
 
-func EpisodeGroupIndices(files []media.File, selected int) []int {
+// EpisodeGroupIndices returns the files that choosing candidate for selected
+// also applies to: those with the same title, and those whose own title or
+// folder names the candidate.
+func EpisodeGroupIndices(files []media.File, selected int, candidate media.Candidate) []int {
+	members, _ := splitByCandidate(files, relatedEpisodeIndices(files, selected), selected, candidate)
+	return members
+}
+
+// splitByTitle separates the files with the same title as the first one.
+func splitByTitle(files []media.File, indices []int) (titled, others []int) {
+	title := parsedKey(files[indices[0]].Parsed)
+	for position, index := range indices {
+		if position == 0 || title != "" && parsedKey(files[index].Parsed) == title {
+			titled = append(titled, index)
+		} else {
+			others = append(others, index)
+		}
+	}
+	return titled, others
+}
+
+// splitByCandidate separates the files that are episodes of candidate, given
+// that selected is one.
+func splitByCandidate(files []media.File, indices []int, selected int, candidate media.Candidate) (members, others []int) {
+	named := make(map[int]bool)
+	titles := make(map[string]bool)
+	for _, index := range indices {
+		named[index] = index == selected || slices.ContainsFunc(
+			append(media.ParentHints(files[index].Path), files[index].Parsed),
+			func(parsed media.Parsed) bool { return candidateMatches(parsed, candidate) },
+		)
+		if named[index] {
+			titles[parsedKey(files[index].Parsed)] = true
+		}
+	}
+	delete(titles, "")
+	for _, index := range indices {
+		if named[index] || titles[parsedKey(files[index].Parsed)] {
+			members = append(members, index)
+		} else {
+			others = append(others, index)
+		}
+	}
+	return members, others
+}
+
+// relatedEpisodeIndices returns the episodes linked to selected by a title or a
+// folder. They are not necessarily from the same show.
+func relatedEpisodeIndices(files []media.File, selected int) []int {
 	if selected < 0 || selected >= len(files) || files[selected].Parsed.Kind != media.Episode {
 		return nil
 	}
@@ -632,19 +689,25 @@ func applyCandidates(ctx context.Context, file *media.File, candidates []media.C
 
 func automaticCandidate(parsed media.Parsed, candidates []media.Candidate) (media.Candidate, bool) {
 	var exact []media.Candidate
-	query := normalize(parsed.Query)
 	for _, candidate := range candidates {
-		titleMatches := normalize(candidate.Title) == query || normalize(candidate.OriginalTitle) == query
-		year := candidate.Year
-		if parsed.Kind == media.Episode {
-			year = candidate.SeriesYear
-		}
-		yearMatches := parsed.Year == 0 || year == parsed.Year
-		if titleMatches && yearMatches {
+		if candidateMatches(parsed, candidate) {
 			exact = append(exact, candidate)
 		}
 	}
 	return first(exact), len(exact) == 1
+}
+
+func candidateMatches(parsed media.Parsed, candidate media.Candidate) bool {
+	query := normalize(parsed.Query)
+	if query == "" {
+		return false
+	}
+	titleMatches := normalize(candidate.Title) == query || normalize(candidate.OriginalTitle) == query
+	year := candidate.Year
+	if parsed.Kind == media.Episode {
+		year = candidate.SeriesYear
+	}
+	return titleMatches && (parsed.Year == 0 || year == parsed.Year)
 }
 
 func normalize(value string) string {
