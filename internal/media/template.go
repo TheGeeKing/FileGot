@@ -1941,7 +1941,7 @@ func ExampleTechnicalMetadata() mediainfo.Metadata {
 		Media: map[string]string{
 			"CompleteName": "Dune.Part.Two.2024.mkv", "FileName": "Dune.Part.Two.2024",
 			"FileExtension": "mkv", "Format": "Matroska", "FileSize": "22942525440",
-			"Duration": "9972032", "OverallBitRate": "18400000", "Title": "Dune: Part Two",
+			"Duration": "9972.032", "OverallBitRate": "18400000", "Title": "Dune: Part Two",
 			"VideoCount": "1", "AudioCount": "1", "TextCount": "1",
 		},
 		Video: []map[string]string{{
@@ -1960,7 +1960,7 @@ func ExampleTechnicalMetadata() mediainfo.Metadata {
 		}},
 		Chapters: map[string]string{"00_00_00_000": "Chapter 1"},
 		Image:    map[string]string{"Format": "JPEG", "Type": "Cover", "Width": "1000", "Height": "1500"},
-		Menu:     map[string]string{"00_00_00_000": "Chapter 1", "Duration": "9972032"},
+		Menu:     map[string]string{"00_00_00_000": "Chapter 1", "Duration": "9972.032"},
 	}
 }
 
