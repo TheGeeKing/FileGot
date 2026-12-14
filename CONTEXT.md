@@ -24,6 +24,13 @@ _Avoid_: Release code parsing
 An ordinal that identifies an episode by its position across a show's regular seasons, such as `E66` or a bare filename `66`. It is a lookup key that resolves to canonical season-and-episode coordinates; it is not retained as the episode's naming position. Specials are excluded.
 _Avoid_: Absolute output order
 
+**Library root**:
+The folder, configured separately for movies and for TV, that holds organized media of that type.
+
+**Organize**:
+Moving matched files into their library root's fixed folder layout. Rename never moves a file out of its directory.
+_Avoid_: Move mode, sort
+
 **Technical binding**:
 A naming value derived from the structure or encoded streams of a local media file rather than from an external title provider.
 _Avoid_: Probe token
@@ -37,9 +44,9 @@ Descriptive title-provider fields written into a media container when the user o
 _Avoid_: Tags, MediaInfo fields, technical metadata, technical binding
 
 **Rename batch**:
-The files renamed together by one completed operation, kept in the rename history.
+The files renamed or organized together by one completed operation, kept in the rename history.
 _Avoid_: Journal entry, undo step
 
 **Revert**:
-Giving files of a rename batch their original names again. It may cover the whole batch or only some of its files.
+Giving files of a rename batch their original names and folders again. It may cover the whole batch or only some of its files.
 _Avoid_: Undo last
