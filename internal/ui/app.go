@@ -55,8 +55,9 @@ type Application struct {
 	manualCheck     bool
 	// executable locates the program an update replaces.
 	executable func() (string, error)
-	// updateTasks tracks update checks and downloads still running.
-	updateTasks sync.WaitGroup
+	// tasks tracks the matches, name refreshes, update checks and downloads
+	// still running.
+	tasks sync.WaitGroup
 
 	clientMu    sync.Mutex
 	clientToken string
@@ -74,6 +75,9 @@ type Application struct {
 	sortAscending   bool
 	cancel          context.CancelFunc
 	busy            bool
+	// queued holds what was asked for during an operation and would change the
+	// file list under it.
+	queued []func()
 
 	importShowButton   *widget.Button
 	removeButton       *widget.Button
@@ -222,24 +226,7 @@ func (application *Application) build() {
 	application.metadataButton = widget.NewButtonWithIcon("Write Metadata", theme.DocumentSaveIcon(), application.writeMetadata)
 	application.undoButton = widget.NewButtonWithIcon("Undo Last", theme.ContentUndoIcon(), application.undo)
 	showSettings := func() {
-		ShowSettings(application.app, application.settings, func() {
-			application.busy = true
-			application.setStatus("Refreshing names…")
-			application.updateButtons()
-			go func() {
-				err := application.refreshProposedNames()
-				fyne.Do(func() {
-					application.busy = false
-					if err != nil {
-						dialog.ShowError(err, application.window)
-						application.updateButtons()
-						return
-					}
-					application.setStatus("Settings saved.")
-					application.refresh()
-				})
-			}()
-		})
+		ShowSettings(application.app, application.settings, application.refreshNames)
 	}
 	application.window.SetMainMenu(fyne.NewMainMenu(
 		fyne.NewMenu(
@@ -310,6 +297,44 @@ func (application *Application) build() {
 	})
 	application.updateFileArea()
 	application.updateButtons()
+}
+
+// whenIdle runs action now, or after the current operation if there is one.
+func (application *Application) whenIdle(action func()) {
+	application.queued = append(application.queued, action)
+	application.runQueued()
+}
+
+// runQueued runs what waited for an operation, until one of them starts another.
+func (application *Application) runQueued() {
+	for !application.busy && len(application.queued) > 0 {
+		action := application.queued[0]
+		application.queued = application.queued[1:]
+		action()
+	}
+}
+
+// refreshNames applies saved settings to the proposed names.
+func (application *Application) refreshNames() {
+	application.whenIdle(func() {
+		application.busy = true
+		application.setStatus("Refreshing names…")
+		application.updateButtons()
+		application.tasks.Go(func() {
+			err := application.refreshProposedNames()
+			fyne.Do(func() {
+				application.busy = false
+				defer application.runQueued()
+				if err != nil {
+					dialog.ShowError(err, application.window)
+					application.updateButtons()
+					return
+				}
+				application.setStatus("Settings saved.")
+				application.refresh()
+			})
+		})
+	})
 }
 
 func (application *Application) sortFiles(column int) {
@@ -486,6 +511,7 @@ func (application *Application) importShow() {
 	var searchTimer *time.Timer
 	changingSelection := false
 	requestGeneration := 0
+	closed := false
 
 	searchButton := widget.NewButton("Search TMDB", nil)
 	loadSeasonsButton := widget.NewButton("Load Seasons", nil)
@@ -516,6 +542,9 @@ func (application *Application) importShow() {
 		setEnabled(importButton, !running && len(episodes) > 0)
 		setEnabled(cancelButton, running)
 		application.updateButtons()
+		if closed {
+			application.runQueued()
+		}
 	}
 	setRequestState(false)
 
@@ -782,6 +811,10 @@ func (application *Application) importShow() {
 		container.NewHBox(importButton, cancelButton, closeButton),
 	)
 	importDialog = dialog.NewCustomWithoutButtons("Import Show", content, application.window)
+	importDialog.SetOnClosed(func() {
+		closed = true
+		application.runQueued()
+	})
 	importDialog.Resize(fyne.NewSize(720, 420))
 	importDialog.Show()
 }
@@ -790,6 +823,13 @@ func (application *Application) addPaths(paths []string) {
 	if len(paths) == 0 {
 		return
 	}
+	if application.busy {
+		application.setStatus("Files will be added after the current operation.")
+	}
+	application.whenIdle(func() { application.addPathsNow(paths) })
+}
+
+func (application *Application) addPathsNow(paths []string) {
 	options := application.settings.Load()
 	discovered, err := media.Discover(paths, media.DiscoverOptions{
 		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden,
@@ -1482,13 +1522,14 @@ func (application *Application) startMatch() {
 	application.updateButtons()
 
 	input := append([]media.File(nil), application.files...)
-	go func() {
+	application.tasks.Go(func() {
 		engine := matcher.New(application.tmdbClient(options.TMDBToken))
 		results := engine.Match(ctx, input, options)
 		application.markMetadataPending(results)
 		fyne.Do(func() {
 			application.cancel = nil
 			application.busy = false
+			defer application.runQueued()
 			if ctx.Err() != nil {
 				application.setStatus("Matching cancelled.")
 			} else {
@@ -1501,7 +1542,7 @@ func (application *Application) startMatch() {
 			}
 			application.refresh()
 		})
-	}()
+	})
 }
 
 func (application *Application) reviewSelected() {
@@ -1925,6 +1966,7 @@ func (application *Application) applyRename() {
 		}
 		fyne.Do(func() {
 			application.busy = false
+			defer application.runQueued()
 			if err != nil {
 				dialog.ShowError(err, application.window)
 				for index := range application.files {
@@ -2125,6 +2167,7 @@ func (application *Application) writeMetadata() {
 		err := errors.Join(writeErrors...)
 		fyne.Do(func() {
 			application.busy = false
+			defer application.runQueued()
 			if err != nil {
 				dialog.ShowError(err, application.window)
 				application.setStatus("Metadata writing completed with errors.")
@@ -2242,6 +2285,7 @@ func (application *Application) undo() {
 			err := application.renamer.Undo()
 			fyne.Do(func() {
 				application.busy = false
+				defer application.runQueued()
 				if err != nil {
 					dialog.ShowError(err, application.window)
 					application.setStatus("Undo failed.")
@@ -2324,6 +2368,7 @@ func (application *Application) showMediaDetails() {
 		technical, err := mediainfo.Probe(ctx, options.MediaInfoExecutable, path)
 		fyne.Do(func() {
 			application.busy = false
+			defer application.runQueued()
 			application.cancel = nil
 			application.updateButtons()
 			if err != nil {

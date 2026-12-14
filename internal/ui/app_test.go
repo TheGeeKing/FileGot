@@ -1611,6 +1611,42 @@ func rgba(value color.Color) [4]uint32 {
 	return [4]uint32{red, green, blue, alpha}
 }
 
+func TestFilesAddedDuringMatchAreKept(t *testing.T) {
+	application := newTestApplication(t)
+	requested, release := make(chan struct{}, 8), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requested <- struct{}{}
+		<-release
+		_, _ = writer.Write([]byte(`{"results":[]}`))
+	}))
+	defer server.Close()
+	application.client = tmdb.NewWithHTTPClient("token", server.URL, server.Client())
+	application.clientToken = "token"
+	directory := t.TempDir()
+	first, second := filepath.Join(directory, "First.mkv"), filepath.Join(directory, "Second.mkv")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	application.addPaths([]string{first})
+	<-requested
+	application.addPaths([]string{second})
+	close(release)
+
+	application.tasks.Wait()
+
+	if application.busy || len(application.files) != 2 {
+		t.Fatalf("busy = %v, files = %#v", application.busy, application.files)
+	}
+	for _, file := range application.files {
+		if file.Message != "no TMDB results" {
+			t.Errorf("%s was not matched: %#v", file.Path, file)
+		}
+	}
+}
+
 func TestRenameOffersPendingRecoveryFirst(t *testing.T) {
 	application := newTestApplication(t)
 	application.window.Show()

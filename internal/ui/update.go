@@ -61,7 +61,7 @@ func (application *Application) findUpdate(version string, manual bool) {
 		return
 	}
 	application.checkingUpdates, application.manualCheck = true, manual
-	application.updateTasks.Go(func() {
+	application.tasks.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 		defer cancel()
 		release, err := application.updates.Latest(ctx, version)
@@ -176,7 +176,7 @@ func (application *Application) installUpdate(release *update.Release) {
 	application.updateButtons()
 	progress.Show()
 
-	application.updateTasks.Go(func() {
+	application.tasks.Go(func() {
 		shown := 0.0
 		staged, err := application.updates.Download(ctx, release, filepath.Dir(executable),
 			func(done, total int64) {
@@ -194,6 +194,7 @@ func (application *Application) installUpdate(release *update.Release) {
 			cancelled := errors.Is(ctx.Err(), context.Canceled)
 			progress.Hide()
 			application.busy = false
+			defer application.runQueued()
 			application.updateButtons()
 			switch {
 			case cancelled:

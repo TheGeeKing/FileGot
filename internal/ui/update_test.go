@@ -190,7 +190,7 @@ func TestFindUpdate(t *testing.T) {
 		fakeReleases(t, application, nil)
 
 		application.findUpdate("0.4.0", manual)
-		application.updateTasks.Wait()
+		application.tasks.Wait()
 
 		if !dialogShows(application, "FileGot 0.5.0 is available") {
 			t.Fatalf("manual=%v: update was not offered", manual)
@@ -210,7 +210,7 @@ func TestFindUpdateFailure(t *testing.T) {
 		before := application.settings.LastUpdateCheck()
 
 		application.findUpdate("0.4.0", manual)
-		application.updateTasks.Wait()
+		application.tasks.Wait()
 
 		if shown := application.window.Canvas().Overlays().Top() != nil; shown != manual {
 			t.Fatalf("manual=%v: dialog shown = %v", manual, shown)
@@ -240,7 +240,7 @@ func TestCheckingAgainWhileCheckingOffersOnce(t *testing.T) {
 	application.findUpdate("0.4.0", false)
 	application.findUpdate("0.4.0", true)
 	close(answer)
-	application.updateTasks.Wait()
+	application.tasks.Wait()
 
 	// The manual request shows even the skipped version, in a single dialog.
 	if requests != 1 || len(application.window.Canvas().Overlays().List()) != 1 {
@@ -294,7 +294,7 @@ func TestInstallUpdate(t *testing.T) {
 	fakeReleases(t, application, nil)
 
 	application.installUpdate(latestRelease(t, application))
-	application.updateTasks.Wait()
+	application.tasks.Wait()
 
 	assertProgram(t, executable, "new program")
 	assertNothingStaged(t, executable)
@@ -313,7 +313,7 @@ func TestInstallUpdateWaitsForOtherWork(t *testing.T) {
 	application.busy = true
 
 	application.installUpdate(release)
-	application.updateTasks.Wait()
+	application.tasks.Wait()
 
 	assertProgram(t, executable, "old program")
 	if !dialogShows(application, "Wait for the current operation") {
@@ -328,7 +328,7 @@ func TestInstallUpdateDownloadFailure(t *testing.T) {
 	})
 
 	application.installUpdate(latestRelease(t, application))
-	application.updateTasks.Wait()
+	application.tasks.Wait()
 
 	assertProgram(t, executable, "old program")
 	assertNothingStaged(t, executable)
@@ -351,7 +351,7 @@ func TestInstallUpdateCancelled(t *testing.T) {
 	application.installUpdate(latestRelease(t, application))
 	<-started
 	application.updateCancel()
-	application.updateTasks.Wait()
+	application.tasks.Wait()
 
 	assertProgram(t, executable, "old program")
 	assertNothingStaged(t, executable)
