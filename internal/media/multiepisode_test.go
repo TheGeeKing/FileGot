@@ -21,6 +21,7 @@ func TestParseMultiEpisode(t *testing.T) {
 		"Show.1x01-1x03.mkv":              {1, 2, 3},
 		"Show - 1x01 - 1x02.mkv":          {1, 2},
 		"Show - S01E01-E03 - Pilot.mkv":   {1, 2, 3},
+		"ShowS01E01-E03.mkv":              {1, 2, 3},
 		"4x4.S01E01E02.mkv":               {1, 2},
 		"Show.S01E01-E10.mkv":             {1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 		"Show - S01E01E03 - A + B.x.mkv":  {1, 3},
@@ -59,6 +60,12 @@ func TestParseUnsupportedMultiEpisode(t *testing.T) {
 		"Show.S01E01E00002.mkv",
 		"Show.1x01-03.mkv",
 		"Show.1x01x02.mkv",
+		"Show.1x01.1x02.mkv",
+		"Show.S01E01+E02.mkv",
+		"Show.S01E01 & E02.mkv",
+		"Show.S01E01–E03.mkv",
+		"Show S01E01 to E03.mkv",
+		"Show.S01E01-1x03.mkv",
 	} {
 		got := Parse(name)
 		if !got.MultiEpisode || got.Problem == "" || len(got.Episodes) != 0 {
@@ -76,6 +83,9 @@ func TestParseSingleEpisodeIsNotMulti(t *testing.T) {
 		"Show - S01E01 - E.T.mkv",
 		"Show.1x01.5.1x264.mkv",
 		"Show - 1x01 - Eight.mkv",
+		"Show S01E01 4x4 Adventure.mkv",
+		"Show.S01E01.1920x1080.mkv",
+		"Show - S01E01 - To Echo.mkv",
 	} {
 		if got := Parse(name); got.MultiEpisode || got.Episode != 1 || got.Season != 1 {
 			t.Errorf("Parse(%q) = %+v, want a single episode", name, got)
