@@ -352,3 +352,69 @@ func TestRecoverVersionOneJournal(t *testing.T) {
 	}
 	assertFiles(t, root, map[string]string{"E01.mkv": "first", "E02.mkv": "second"})
 }
+
+func TestCleanRollbackLeavesNothingToRecover(t *testing.T) {
+	root := t.TempDir()
+	from, to := filepath.Join(root, "old.mkv"), filepath.Join(root, "new.mkv")
+	writeFile(t, from, "movie")
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	realRename := manager.rename
+	failOnce := func() {
+		failed := false
+		manager.rename = func(source, destination string) error {
+			if !failed {
+				failed = true
+				return errors.New("forced failure")
+			}
+			return realRename(source, destination)
+		}
+	}
+
+	failOnce()
+	if err := manager.Apply([]Operation{{From: from, To: to}}); err == nil {
+		t.Fatal("forced failure should be returned")
+	}
+	if manager.HasPendingRecovery() {
+		t.Fatal("a rename that was fully reverted should not need recovery")
+	}
+
+	if err := manager.Apply([]Operation{{From: from, To: to}}); err != nil {
+		t.Fatal(err)
+	}
+	failOnce()
+	if err := manager.Undo(); err == nil {
+		t.Fatal("forced failure should be returned")
+	}
+	if manager.HasPendingRecovery() || !manager.HasUndo() {
+		t.Fatal("an undo that was fully reverted should still be available")
+	}
+}
+
+func TestApplyKeepsPendingRecovery(t *testing.T) {
+	root := t.TempDir()
+	from, other := filepath.Join(root, "old.mkv"), filepath.Join(root, "other.mkv")
+	writeFile(t, from, "movie")
+	writeFile(t, other, "other movie")
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	realRename, calls := manager.rename, 0
+	manager.rename = func(source, destination string) error {
+		calls++
+		if calls > 1 {
+			return errors.New("crashed")
+		}
+		return realRename(source, destination)
+	}
+	if err := manager.Apply([]Operation{{From: from, To: filepath.Join(root, "new.mkv")}}); err == nil {
+		t.Fatal("crash should be returned")
+	}
+	manager.rename = realRename
+
+	err := manager.Apply([]Operation{{From: other, To: filepath.Join(root, "other-new.mkv")}})
+	if !errors.Is(err, ErrPendingRecovery) {
+		t.Fatalf("rename over a pending recovery = %v, want ErrPendingRecovery", err)
+	}
+	if err := manager.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, root, map[string]string{"old.mkv": "movie", "other.mkv": "other movie"})
+}

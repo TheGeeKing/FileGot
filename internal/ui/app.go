@@ -104,26 +104,30 @@ func (application *Application) Run() {
 	application.window.Show()
 
 	if application.renamer.HasPendingRecovery() {
-		dialog.ShowConfirm(
-			"Interrupted rename",
-			"FileGot found an interrupted rename operation. Restore the original filenames now?",
-			func(recover bool) {
-				if !recover {
-					return
-				}
-				if err := application.renamer.Recover(); err != nil {
-					dialog.ShowError(err, application.window)
-					return
-				}
-				application.setStatus("Interrupted rename recovered.")
-				application.refresh()
-			},
-			application.window,
-		)
+		application.offerRecovery()
 	} else {
 		application.checkForUpdatesOnStartup()
 	}
 	application.app.Run()
+}
+
+func (application *Application) offerRecovery() {
+	dialog.ShowConfirm(
+		"Interrupted rename",
+		"FileGot found an interrupted rename operation. Restore the original filenames now?",
+		func(recover bool) {
+			if !recover {
+				return
+			}
+			if err := application.renamer.Recover(); err != nil {
+				dialog.ShowError(err, application.window)
+				return
+			}
+			application.setStatus("Interrupted rename recovered.")
+			application.refresh()
+		},
+		application.window,
+	)
 }
 
 func (application *Application) tmdbClient(token string) *tmdb.Client {
@@ -1859,6 +1863,10 @@ func (application *Application) reviewExpectedPairing(index int) {
 
 func (application *Application) confirmRename() {
 	if !application.canRename() {
+		return
+	}
+	if application.renamer.HasPendingRecovery() {
+		application.offerRecovery()
 		return
 	}
 	count := application.renameCandidateCount()

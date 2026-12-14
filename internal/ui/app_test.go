@@ -2,11 +2,13 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image/color"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -1568,4 +1570,56 @@ func findLabelWithText(object fyne.CanvasObject, text string) *widget.Label {
 func rgba(value color.Color) [4]uint32 {
 	red, green, blue, alpha := value.RGBA()
 	return [4]uint32{red, green, blue, alpha}
+}
+
+func TestRenameOffersPendingRecoveryFirst(t *testing.T) {
+	application := newTestApplication(t)
+	application.window.Show()
+	t.Cleanup(application.window.Close)
+	directory := t.TempDir()
+	original, staged := filepath.Join(directory, "old.mkv"), filepath.Join(directory, "filegot-1.tmp")
+	if err := os.WriteFile(staged, []byte("movie"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(t.TempDir(), "rename.json")
+	content, err := json.Marshal(map[string]any{
+		"version": 2, "state": "pending", "mode": "apply",
+		"operations": []map[string]string{{"from": original, "temp": staged, "to": filepath.Join(directory, "new.mkv")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journal, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	application.renamer = rename.NewManager(journal)
+	application.files = []media.File{{
+		Path: filepath.Join(directory, "other.mkv"), Proposed: "Other.mkv", Status: media.Ready,
+	}}
+
+	application.confirmRename()
+
+	if !dialogShows(application, "interrupted rename") {
+		t.Fatal("recovery was not offered before renaming")
+	}
+	confirmDialog(t, application)
+	if _, err := os.Stat(original); err != nil || application.renamer.HasPendingRecovery() {
+		t.Fatalf("recovery did not restore the file: %v", err)
+	}
+}
+
+// confirmDialog taps the highlighted button, whose text depends on the locale.
+func confirmDialog(t *testing.T, application *Application) {
+	t.Helper()
+	overlay := application.window.Canvas().Overlays().Top()
+	if overlay == nil {
+		t.Fatal("no dialog is open")
+	}
+	for _, object := range test.LaidOutObjects(overlay) {
+		if button, ok := object.(*widget.Button); ok && button.Importance == widget.HighImportance {
+			test.Tap(button)
+			return
+		}
+	}
+	t.Fatal("dialog has no highlighted button")
 }
