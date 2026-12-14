@@ -24,8 +24,9 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-  # Tags created with GITHUB_TOKEN do not re-trigger workflows, so publish
-  # artifacts from this run when release-please cuts a release.
+  # release-please tags the commit but leaves the release a draft; this builds
+  # the files, attaches them and only then publishes it. It runs from here
+  # because tags created with GITHUB_TOKEN do not trigger workflows.
   publish:
     name: Publish artifacts
     needs: release-please
