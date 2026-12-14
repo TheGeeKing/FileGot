@@ -26,6 +26,7 @@ func newNamingPresetButtons(
 	status.Truncation = fyne.TextTruncateEllipsis
 
 	importButton := widget.NewButton("Import Preset…", func() {
+		status.SetText("")
 		open := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
 			if err != nil {
 				dialog.ShowError(err, window)
@@ -48,6 +49,7 @@ func newNamingPresetButtons(
 	})
 
 	exportButton := widget.NewButton("Export Preset…", func() {
+		status.SetText("")
 		// Encode before asking for a file: choosing one truncates it.
 		data, err := current().NamingPreset().Encode()
 		if err != nil {
