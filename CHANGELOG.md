@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.6.0](https://github.com/TheGeeKing/FileGot/compare/v0.5.1...v0.6.0) (2026-12-14)
+
+
+### Features
+
+* **matcher:** resolve every episode of a multi-episode file ([cb8d154](https://github.com/TheGeeKing/FileGot/commit/cb8d1540ce06d5055ad96ccb7a2d715baf3bce21))
+* **media:** generate library folder layouts ([706d1a4](https://github.com/TheGeeKing/FileGot/commit/706d1a4989ba2ab0865f8b76199417ee35c80812)), closes [#2](https://github.com/TheGeeKing/FileGot/issues/2)
+* **media:** name files holding several episodes ([d5b04f9](https://github.com/TheGeeKing/FileGot/commit/d5b04f91fb0c02bec8e58f3858d90186d415cac1))
+* **rename:** journal and set file dates ([f8389b8](https://github.com/TheGeeKing/FileGot/commit/f8389b8cb5ee1db6a17d545c5c569d6575c8d2cd)), closes [#32](https://github.com/TheGeeKing/FileGot/issues/32)
+* **rename:** keep a history of batches that can be reverted per file ([5308bcd](https://github.com/TheGeeKing/FileGot/commit/5308bcdd4b24a9da68d3feb2951b444e7197c652)), closes [#24](https://github.com/TheGeeKing/FileGot/issues/24)
+* **rename:** move files into library folders transactionally ([e391ade](https://github.com/TheGeeKing/FileGot/commit/e391ade8b8cba32379fee31eb229e91c2f278cd6)), closes [#2](https://github.com/TheGeeKing/FileGot/issues/2)
+* **settings:** add a versioned JSON format for naming presets ([ed7b4bc](https://github.com/TheGeeKing/FileGot/commit/ed7b4bc1c9e5b85fd04a95b62a60f584afb12eef)), closes [#33](https://github.com/TheGeeKing/FileGot/issues/33)
+* **settings:** add movie and tv library folders ([b5dd571](https://github.com/TheGeeKing/FileGot/commit/b5dd571f77dbd76005a434bf841db7102f1639e9)), closes [#2](https://github.com/TheGeeKing/FileGot/issues/2)
+* **settings:** add opt-in file date settings ([e4963d5](https://github.com/TheGeeKing/FileGot/commit/e4963d549962f2397bcd31b3ff2bc6f771578a5d)), closes [#32](https://github.com/TheGeeKing/FileGot/issues/32)
+* support multi-episode video files ([4691f96](https://github.com/TheGeeKing/FileGot/commit/4691f9618b28fbbfebd000363e4c02588718d443)), closes [#1](https://github.com/TheGeeKing/FileGot/issues/1)
+* **ui:** add an Organize action for library folders ([e8ef20f](https://github.com/TheGeeKing/FileGot/commit/e8ef20f152e2ff48aa0ce82ef82b26721f30c3c8)), closes [#2](https://github.com/TheGeeKing/FileGot/issues/2)
+* **ui:** date renamed files from release or air dates ([7a52570](https://github.com/TheGeeKing/FileGot/commit/7a525708cc23a7e113a165919353c32e57a4e84b)), closes [#32](https://github.com/TheGeeKing/FileGot/issues/32)
+* **ui:** import and export naming presets from settings ([14f4033](https://github.com/TheGeeKing/FileGot/commit/14f40337cbecc6f701d5e4f734f1ade46073dc3c)), closes [#33](https://github.com/TheGeeKing/FileGot/issues/33)
+* **ui:** replace Undo Last with a History menu ([ccaef69](https://github.com/TheGeeKing/FileGot/commit/ccaef69f312f29822e81e65b9ce30c13a6aec45d)), closes [#24](https://github.com/TheGeeKing/FileGot/issues/24)
+* **ui:** show the folders of organized files in the history ([6f6a8dd](https://github.com/TheGeeKing/FileGot/commit/6f6a8dd3cdac1aa04759cf6e4857c9f590594676))
+
+
+### Bug Fixes
+
+* **matcher:** combine overviews and credits of every episode ([b24cfef](https://github.com/TheGeeKing/FileGot/commit/b24cfef6ac41629367d67dadafafa73c0d4a00cb))
+* **matcher:** keep the primary release date over a regional disc date ([2e8eae5](https://github.com/TheGeeKing/FileGot/commit/2e8eae51b7ec5bf9bc6935fb1ebd99c0f7741dfb)), closes [#32](https://github.com/TheGeeKing/FileGot/issues/32)
+* **matcher:** require an episode number when resolving a series ([fc79a8d](https://github.com/TheGeeKing/FileGot/commit/fc79a8dc122a8bb312bc600babaebf14c541989c))
+* **media:** keep dots before the year in library folders ([4434424](https://github.com/TheGeeKing/FileGot/commit/443442401d16542e0511f1dd72fe6e827006bdff))
+* **media:** reject multi-episode names read as one episode ([e78e1b7](https://github.com/TheGeeKing/FileGot/commit/e78e1b73b55430f3d796315d62935229baaac82d))
+* **rename:** date files again when an undo is recovered ([d427e3a](https://github.com/TheGeeKing/FileGot/commit/d427e3a40ed1c48288ace10e2ed4e5f55327cf9e)), closes [#32](https://github.com/TheGeeKing/FileGot/issues/32)
+* **rename:** ignore missing creation times ([c5e4dc5](https://github.com/TheGeeKing/FileGot/commit/c5e4dc575c0448ef2555655f275eeacc1b0ec07f)), closes [#32](https://github.com/TheGeeKing/FileGot/issues/32)
+* **rename:** keep a rollback recoverable when the journal cannot be saved ([bb576cd](https://github.com/TheGeeKing/FileGot/commit/bb576cde729c5594419cea2390071f1024155665))
+* **rename:** keep folders that FileGot did not create ([c78e404](https://github.com/TheGeeKing/FileGot/commit/c78e404f4f7b44fbe7cec9e7be5cf9b398b55389))
+* **rename:** keep the journal while a drive is unavailable ([c6801bc](https://github.com/TheGeeKing/FileGot/commit/c6801bc21a784d7a1f9ccdcffe0dd49f45e535ed))
+* **rename:** name the journal file in every unreadable history error ([e86fd8f](https://github.com/TheGeeKing/FileGot/commit/e86fd8fec04746c60c244a79a74ef95b98b6ad6f))
+* **rename:** never overwrite or move symbolic links ([70db5db](https://github.com/TheGeeKing/FileGot/commit/70db5db77ef5889ac3b73c7d09a25d7e3ff47c12))
+* **rename:** never revert a file that another revert put in place ([13117a0](https://github.com/TheGeeKing/FileGot/commit/13117a0c6fea0cb30076f1530791ed27c50eb9ad))
+* **rename:** report the creation date undo could not restore ([ebfc5b0](https://github.com/TheGeeKing/FileGot/commit/ebfc5b057e4bee741aaa78878d2e9f86ee4275f3)), closes [#32](https://github.com/TheGeeKing/FileGot/issues/32)
+* **rename:** say in the history which files cannot return to their folder ([ce3c5e6](https://github.com/TheGeeKing/FileGot/commit/ce3c5e653d3cf3d46063ea97e05da157eb847c8e))
+* **settings:** check preset paths and JSON errors precisely ([c3bdf0b](https://github.com/TheGeeKing/FileGot/commit/c3bdf0bf34a5f68916736d1392daf3525880b611)), closes [#33](https://github.com/TheGeeKing/FileGot/issues/33)
+* **ui:** clear the preset status before a new import or export ([daa1941](https://github.com/TheGeeKing/FileGot/commit/daa194169f719e60188132d7307189f3866c60fd)), closes [#33](https://github.com/TheGeeKing/FileGot/issues/33)
+* **ui:** do not mark expected episodes as failed renames ([e025e2a](https://github.com/TheGeeKing/FileGot/commit/e025e2aa4b98a22e511ff60d9254464276f4dbbb))
+* **ui:** do not organize files that are already in place ([b164186](https://github.com/TheGeeKing/FileGot/commit/b1641866aed6cb1b78b0d54ea80ae51dfd111b49))
+* **ui:** never pair a multi-episode file with one expected episode ([07390fb](https://github.com/TheGeeKing/FileGot/commit/07390fbc026bddc21fb1c11d2fd7ddc5ecd7adce))
+* **ui:** offer recovery before History and tell close batches apart ([621c910](https://github.com/TheGeeKing/FileGot/commit/621c9107ac149f2b350b7a03d4384b9a96fb60ab))
+* **ui:** skip placeholder years when dating files ([7c37c2d](https://github.com/TheGeeKing/FileGot/commit/7c37c2df4a86169a5c36e4a0025ff0b272cff4b3)), closes [#32](https://github.com/TheGeeKing/FileGot/issues/32)
+
 ## [0.5.1](https://github.com/TheGeeKing/FileGot/compare/v0.5.0...v0.5.1) (2026-12-14)
 
 
