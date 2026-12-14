@@ -59,6 +59,12 @@ func Format(pattern, originalPath string, candidate Candidate) (string, error) {
 	}
 	name := pattern
 	for token, value := range values {
+		if value == "" {
+			for _, brackets := range []string{"(" + token + ")", "[" + token + "]"} {
+				name = strings.ReplaceAll(name, " "+brackets, "")
+				name = strings.ReplaceAll(name, brackets, "")
+			}
+		}
 		name = strings.ReplaceAll(name, token, value)
 	}
 	if tokenPattern.MatchString(name) {

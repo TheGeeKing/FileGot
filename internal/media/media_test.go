@@ -248,6 +248,19 @@ func TestFormatAndSanitize(t *testing.T) {
 	}
 }
 
+func TestFormatDropsBracketsAroundMissingValues(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"{title} ({year})":                  "Untitled.mkv",
+		"{title} ({year}) [tmdb-{tmdb_id}]": "Untitled [tmdb-7].mkv",
+		"{title} [{year}] - {tmdb_id}":      "Untitled - 7.mkv",
+	} {
+		got, err := Format(pattern, "x.mkv", Candidate{Kind: Movie, ID: 7, Title: "Untitled"})
+		if err != nil || got != want {
+			t.Errorf("Format(%q) = %q, %v; want %q", pattern, got, err, want)
+		}
+	}
+}
+
 func TestFormatAdvancedOptionalMovieMetadata(t *testing.T) {
 	pattern := `{n}{" ($y)"}{" [$primaryTitle]"}`
 	movie := Candidate{
