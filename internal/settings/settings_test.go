@@ -24,6 +24,8 @@ func TestStoreRoundTrip(t *testing.T) {
 	value.TVLibrary = filepath.Join(t.TempDir(), "TV")
 	value.SortMatchedByStatus = true
 	value.WriteEmbeddedMetadata = true
+	value.SetFileDates = true
+	value.SetCreationDate = true
 	if err := store.Save(value); err != nil {
 		t.Fatal(err)
 	}

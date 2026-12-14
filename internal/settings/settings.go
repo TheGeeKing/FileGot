@@ -51,6 +51,10 @@ type Settings struct {
 	CheckForUpdates        bool
 	WriteEmbeddedMetadata  bool
 	EmbeddedMetadataFields metadata.WriteFields
+	// SetFileDates dates renamed files from their release or air date, and
+	// SetCreationDate extends that to the creation time on Windows.
+	SetFileDates    bool
+	SetCreationDate bool
 }
 
 type Store struct {
@@ -127,6 +131,8 @@ func (store *Store) Load() Settings {
 		CheckForUpdates:        prefs.BoolWithFallback("update.check_on_startup", defaults.CheckForUpdates),
 		WriteEmbeddedMetadata:  prefs.BoolWithFallback("behavior.write_embedded_metadata", defaults.WriteEmbeddedMetadata),
 		EmbeddedMetadataFields: loadEmbeddedMetadataFields(prefs, defaults.EmbeddedMetadataFields),
+		SetFileDates:           prefs.BoolWithFallback("behavior.set_file_dates", defaults.SetFileDates),
+		SetCreationDate:        prefs.BoolWithFallback("behavior.set_creation_date", defaults.SetCreationDate),
 	}
 }
 
@@ -206,6 +212,8 @@ func (store *Store) Save(value Settings) error {
 	prefs.SetBool("behavior.sort_matched_by_status", value.SortMatchedByStatus)
 	prefs.SetBool("update.check_on_startup", value.CheckForUpdates)
 	prefs.SetBool("behavior.write_embedded_metadata", value.WriteEmbeddedMetadata)
+	prefs.SetBool("behavior.set_file_dates", value.SetFileDates)
+	prefs.SetBool("behavior.set_creation_date", value.SetCreationDate)
 	fields := value.EmbeddedMetadataFields
 	prefs.SetBool("behavior.embedded_metadata.title", fields.Title)
 	prefs.SetBool("behavior.embedded_metadata.original_title", fields.OriginalTitle)
