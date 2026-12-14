@@ -50,9 +50,11 @@ the selected next issue into the ready queue.
   an otherwise successful media operation.
 - Checksums primarily detect silent disk corruption. They remain explicit and
   do not automatically gate Rename or Organize.
-- Technical inspection uses an optional MediaInfo process. FileGot does not
-  bundle binaries, transcode, or edit streams. ffprobe belongs only in a future
-  diagnostics feature that needs packet or frame analysis.
+- Technical inspection uses a separate MediaInfo process. The Windows release
+  bundles its CLI, used when Settings and `PATH` give no other; elsewhere it is
+  installed separately. FileGot does not transcode or edit streams. ffprobe
+  belongs only in a future diagnostics feature that needs packet or frame
+  analysis.
 - The TV provider interface is introduced by #9, when it has two real
   implementations. The movie interface is introduced by #10.
 - Providers remain explicit selections. FileGot does not silently merge or
