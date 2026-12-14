@@ -405,6 +405,29 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		container.NewHBox(testMediaInfoButton),
 		mediaInfoStatus,
 	))
+	applyNamingPreset := func(preset settings.NamingPreset) {
+		imported := preset.Apply(value())
+		mode = imported.NamingMode
+		simpleMovie, simpleEpisode = imported.MoviePattern, imported.EpisodePattern
+		advancedMovie, advancedEpisode = imported.MovieTemplate, imported.EpisodeTemplate
+		applyingMode = true
+		if mode == settings.NamingAdvanced {
+			moviePattern.SetText(advancedMovie)
+			episodePattern.SetText(advancedEpisode)
+			presetSelect.Disable()
+		} else {
+			moviePattern.SetText(simpleMovie)
+			episodePattern.SetText(simpleEpisode)
+			presetSelect.Enable()
+		}
+		applyingMode = false
+		namingMode.SetSelected(mode)
+		presetSelect.SetSelected(settings.PresetName(imported))
+		preferOriginal.SetChecked(imported.PreferOriginalTitle)
+		refreshNamingReferences()
+		refreshValidation()
+	}
+
 	namingControls := container.NewVBox(
 		widget.NewForm(
 			widget.NewFormItem("Mode", namingMode),
@@ -413,6 +436,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 			widget.NewFormItem("Episode name", episodePattern),
 		),
 		examples,
+		newNamingPresetButtons(window, value, applyNamingPreset),
 	)
 	namingTab := container.NewTabItem(
 		"Naming",
