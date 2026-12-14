@@ -138,6 +138,21 @@ func TestParse(t *testing.T) {
 			want: Parsed{Kind: Episode, Query: "Show", Season: 1, Episode: 1},
 		},
 		{
+			name: "year after a hyphen is not an episode range",
+			path: "Show.S01E01-2019.mkv",
+			want: Parsed{Kind: Episode, Query: "Show", Season: 1, Episode: 1},
+		},
+		{
+			name: "four digit episode",
+			path: "One.Piece.S01E1000.1080p.mkv",
+			want: Parsed{Kind: Episode, Query: "One Piece", Season: 1, Episode: 1000},
+		},
+		{
+			name: "four digit multi episode",
+			path: "One.Piece.S01E1000E1001.mkv",
+			want: Parsed{Kind: Episode, Query: "One Piece", Season: 1, Episode: 1000, MultiEpisode: true},
+		},
+		{
 			name: "show-wide episode with e prefix",
 			path: "Show.E66.mkv",
 			want: Parsed{Kind: Episode, Query: "Show", ShowEpisode: 66},
