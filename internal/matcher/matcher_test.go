@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -243,13 +244,12 @@ func TestReviewGroupUsesParentHintAndKeepsPartialEpisodeFailure(t *testing.T) {
 		{Path: filepath.Join("Other Show", "Release.C.S01E01.mkv"), Parsed: media.Parsed{Kind: media.Episode, Query: "Release C", Season: 1, Episode: 1}},
 	}
 
-	indices := EpisodeGroupIndices(files, 0)
+	show := media.Candidate{ID: 42, Kind: media.Episode, Title: "Show Name", SeriesYear: 2019}
+	indices := EpisodeGroupIndices(files, 0, show)
 	if len(indices) != 2 {
 		t.Fatalf("episode group = %v, want both files", indices)
 	}
-	got := engine.ResolveGroup(context.Background(), files, indices, media.Candidate{
-		ID: 42, Kind: media.Episode, Title: "Show Name", SeriesYear: 2019,
-	}, options)
+	got := engine.ResolveGroup(context.Background(), files, indices, show, options)
 	if got[0].Status != media.Ready || got[0].Candidate.Season != 1 || got[0].Candidate.Episode != 1 {
 		t.Fatalf("resolved episode = %#v", got[0])
 	}
@@ -519,5 +519,82 @@ func TestResolveLoadsEmbeddedMetadataDatesAndEpisodeDetails(t *testing.T) {
 		len(episode.Candidate.Directors) != 1 || episode.Candidate.Directors[0] != "Ep Dir" ||
 		len(episode.Candidate.Actors) != 1 || episode.Candidate.Actors[0] != "Star" {
 		t.Fatalf("episode metadata = %#v", episode.Candidate)
+	}
+}
+
+func TestReviewGroupLeavesOtherShowsInTheFolder(t *testing.T) {
+	var files []media.File
+	for _, name := range []string{"The.Office.S01E01.mkv", "Breaking.Bad.S01E01.mkv", "The.Office.S01E02.mkv"} {
+		path := filepath.Join("home", "Downloads", name)
+		files = append(files, media.File{Path: path, Parsed: media.Parse(path)})
+	}
+
+	// The chosen series need not be spelled like the filename.
+	got := EpisodeGroupIndices(files, 0, media.Candidate{ID: 2, Kind: media.Episode, Title: "The Office (US)"})
+
+	if !slices.Equal(got, []int{0, 2}) {
+		t.Fatalf("review group = %v, want only the files named The Office", got)
+	}
+}
+
+// sharedFolderServer knows two shows, each with two episodes in season 1.
+func sharedFolderServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		body := `{"results":[]}`
+		switch request.URL.Path {
+		case "/search/tv":
+			switch request.URL.Query().Get("query") {
+			case "Breaking Bad":
+				body = `{"results":[{"id":1,"name":"Breaking Bad"}]}`
+			case "The Office":
+				body = `{"results":[{"id":2,"name":"The Office"}]}`
+			case "Ambiguous":
+				body = `{"results":[{"id":3,"name":"Ambiguous"},{"id":4,"name":"Ambiguous"}]}`
+			}
+		case "/tv/1/season/1":
+			body = `{"episodes":[{"name":"Pilot","season_number":1,"episode_number":1},{"name":"Cat","season_number":1,"episode_number":2}]}`
+		case "/tv/2/season/1":
+			body = `{"episodes":[{"name":"Pilot","season_number":1,"episode_number":1},{"name":"Diversity Day","season_number":1,"episode_number":2}]}`
+		default:
+			http.NotFound(writer, request)
+			return
+		}
+		_, _ = writer.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestMatchKeepsDifferentShowsInOneFolderApart(t *testing.T) {
+	server := sharedFolderServer(t)
+	options := settings.Defaults()
+	options.TMDBToken = "token"
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	var files []media.File
+	for _, name := range []string{
+		"Breaking.Bad.S01E01.mkv", "The.Office.S01E02.mkv", "Ambiguous.S01E01.mkv", "Unknown.S01E01.mkv", "Breaking.Bad.S01E02.mkv",
+	} {
+		path := filepath.Join("home", "Downloads", name)
+		files = append(files, media.File{Path: path, Parsed: media.Parse(path)})
+	}
+
+	got := engine.Match(context.Background(), files, options)
+
+	for index, want := range map[int]string{
+		0: "Breaking Bad - S01E01 - Pilot.mkv",
+		1: "The Office - S01E02 - Diversity Day.mkv",
+		4: "Breaking Bad - S01E02 - Cat.mkv",
+	} {
+		if got[index].Status != media.Ready || got[index].Proposed != want {
+			t.Errorf("%s = %s %q, want %q", got[index].Path, got[index].Status, got[index].Proposed, want)
+		}
+	}
+	if got[2].Status != media.Review || len(got[2].Candidates) != 2 {
+		t.Errorf("ambiguous show = %s with %d candidates, want review with its own 2", got[2].Status, len(got[2].Candidates))
+	}
+	if got[3].Status != media.Unmatched || len(got[3].Candidates) != 0 {
+		t.Errorf("unknown show = %s with %d candidates, want unmatched", got[3].Status, len(got[3].Candidates))
 	}
 }

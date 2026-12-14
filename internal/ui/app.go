@@ -1553,7 +1553,7 @@ func (application *Application) reviewSelected() {
 		input := append([]media.File(nil), application.files...)
 		indices := []int{index}
 		if selectedCandidate.Kind == media.Episode && file.Parsed.Kind == media.Episode {
-			indices = matcher.EpisodeGroupIndices(input, index)
+			indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
 		}
 		message.SetText("Loading metadata…")
 		go func() {
