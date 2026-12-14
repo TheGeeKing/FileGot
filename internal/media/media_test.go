@@ -135,6 +135,10 @@ func TestIDHint(t *testing.T) {
 			path: "Film (tt7654321).mkv",
 			want: Identifier{Source: IMDB, Value: "tt7654321"}, ok: true,
 		},
+		{
+			path: "The Shawshank Redemption (tt0111161).mkv",
+			want: Identifier{Source: IMDB, Value: "tt0111161"}, ok: true,
+		},
 		{path: filepath.Join("Movies [tmdb-999]", "Film [tmdb-0].mkv"), want: Identifier{Source: TMDB, Value: "999"}, ok: true},
 		{path: "Film [tmdb-nope].mkv"},
 		{path: "Film [tvdb--1].mkv"},
