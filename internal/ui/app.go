@@ -166,6 +166,7 @@ func (application *Application) build() {
 				label.SetTip("")
 				return
 			}
+			application.table.drewRow = true
 			file := application.files[id.Row-1]
 			if application.selectedRows[id.Row-1] {
 				background.FillColor = theme.ColorForWidget(theme.ColorNameSelection, application.table)
@@ -2254,7 +2255,7 @@ func (application *Application) renameCandidateCount() int {
 }
 
 func (application *Application) refresh() {
-	application.table.Refresh()
+	application.table.refreshRows()
 	application.updateFileArea()
 	application.updateDetails()
 	application.updateButtons()
@@ -2638,6 +2639,7 @@ type fileTable struct {
 	contextClick bool
 	dragPosition fyne.Position
 	dragging     bool
+	drewRow      bool
 	onDrop       func(int)
 	menu         func() (*fyne.MenuItem, *fyne.MenuItem, *fyne.MenuItem, *fyne.MenuItem)
 }
@@ -2653,6 +2655,21 @@ func newFileTable(
 	table.UpdateCell = update
 	table.ExtendBaseWidget(table)
 	return table
+}
+
+// refreshRows redraws the table and brings the rows back into view when the list
+// shrank above the scroll position. Fyne keeps the old offset in that case, so the
+// remaining rows, and any added later, would stay hidden until the user interacts.
+func (table *fileTable) refreshRows() {
+	table.drewRow = false
+	table.Refresh()
+	// A minimized window has no room for rows; keep its scroll position.
+	if table.drewRow || table.Size().Height < table.MinSize().Height {
+		return
+	}
+	rows, _ := table.Length()
+	table.ScrollToTop()
+	table.ScrollTo(widget.TableCellID{Row: rows - 1})
 }
 
 func (table *fileTable) Tapped(event *fyne.PointEvent) {
