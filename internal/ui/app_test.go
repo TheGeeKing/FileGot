@@ -1734,6 +1734,13 @@ func TestRenameOffersPendingRecoveryFirst(t *testing.T) {
 		Path: filepath.Join(directory, "other.mkv"), Proposed: "Other.mkv", Status: media.Ready,
 	}}
 
+	application.showHistory()
+	if !dialogShows(application, "interrupted rename") {
+		t.Fatal("recovery was not offered before showing the history")
+	}
+	overlays := application.window.Canvas().Overlays()
+	overlays.Remove(overlays.Top())
+
 	application.confirmRename()
 
 	if !dialogShows(application, "interrupted rename") {

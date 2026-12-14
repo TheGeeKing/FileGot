@@ -14,11 +14,16 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/rename"
 )
 
-const historyTimeFormat = "2006-01-02 15:04"
+const historyTimeFormat = "2006-01-02 15:04:05"
 
 // showHistory opens the list of completed batches under the History button.
 func (application *Application) showHistory() {
 	if application.busy {
+		return
+	}
+	// Until then the files are not where the history says.
+	if application.renamer.HasPendingRecovery() {
+		application.offerRecovery()
 		return
 	}
 	menu, err := application.historyMenu()
@@ -176,10 +181,6 @@ func (application *Application) confirmRevert(
 			return
 		}
 		batchDialog.Hide()
-		if application.renamer.HasPendingRecovery() {
-			application.offerRecovery()
-			return
-		}
 		application.revertFiles(batch, files)
 	}, application.window)
 }

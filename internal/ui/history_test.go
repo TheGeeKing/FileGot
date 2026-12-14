@@ -86,3 +86,45 @@ func TestHistoryRevertsSelectedFileAfterConfirmation(t *testing.T) {
 		t.Fatalf("menu = %#v, %v", menu.Items, err)
 	}
 }
+
+func TestHistoryRevertsAllEligibleFiles(t *testing.T) {
+	application := newTestApplication(t)
+	application.window.Show()
+	t.Cleanup(application.window.Close)
+	directory := t.TempDir()
+	var operations []rename.Operation
+	for _, name := range []string{"a.mkv", "b.mkv", "c.mkv"} {
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		operations = append(operations, rename.Operation{From: path, To: filepath.Join(directory, "new "+name)})
+	}
+	if err := application.renamer.Apply(operations); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(operations[1].To); err != nil {
+		t.Fatal(err)
+	}
+	batches, err := application.renamer.History()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	application.showBatch(batches[0].ID)
+	test.Tap(overlayButton(t, application, "Revert All"))
+	if !dialogShows(application, "1 file(s) cannot be reverted") {
+		t.Fatal("the confirmation does not mention the skipped file")
+	}
+	confirmDialog(t, application)
+	application.tasks.Wait()
+
+	for _, index := range []int{0, 2} {
+		if _, err := os.Stat(operations[index].From); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if application.status.Text != "Reverted 2 file(s)." {
+		t.Fatalf("status = %q", application.status.Text)
+	}
+}
