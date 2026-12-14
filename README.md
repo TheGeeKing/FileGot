@@ -52,7 +52,9 @@ several minutes.
 Released builds check GitHub for a newer version once a day (this can be turned
 off in **Settings → Behavior**) and from **Help → Check for Updates**. On
 Windows FileGot can download, verify, and install it; elsewhere it opens the
-release page. See [ADR 0004](docs/adr/0004-in-app-updates.md).
+release page. An update replaces `FileGot.exe` only, so keep the `tools` folder
+from the Windows zip beside it: it holds the MediaInfo CLI that technical naming
+uses. See [ADR 0004](docs/adr/0004-in-app-updates.md).
 
 ## Safety
 
