@@ -41,8 +41,10 @@ func (application *Application) organizeOperations() (operations []rename.Operat
 			return nil, 0, fmt.Errorf("%s: %w", file.Path, err)
 		}
 		destination := filepath.Join(append(append([]string{root}, folders...), file.Proposed)...)
-		// Already in place. A difference in case alone is still a change.
-		if filepath.Clean(file.Path) == destination {
+		// Already in place. Moving into the same folder cannot change the case of
+		// its name, only that of the file.
+		if pathKey(filepath.Dir(file.Path)) == pathKey(filepath.Dir(destination)) &&
+			filepath.Base(file.Path) == file.Proposed {
 			continue
 		}
 		operations = append(operations, rename.Operation{From: file.Path, To: destination, Root: filepath.Clean(root)})

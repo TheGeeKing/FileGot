@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -172,6 +173,24 @@ func TestConfirmedOrganizeMovesAndCanBeReverted(t *testing.T) {
 		if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
 			t.Errorf("%s still holds %v, %v", root, left, err)
 		}
+	}
+}
+
+func TestOrganizeSkipsFilesAlreadyInPlace(t *testing.T) {
+	application, movieRoot, _ := organizeFixture(t, true, false)
+	folder := "Dune (2021)"
+	if runtime.GOOS == "windows" {
+		folder = "dune (2021)" // The same folder there.
+	}
+	application.files = application.files[:1]
+	application.files[0].Path = filepath.Join(movieRoot, folder, "Dune (2021).mkv")
+	if operations, _, err := application.organizeOperations(); err != nil || len(operations) != 0 {
+		t.Fatalf("operations = %#v, %v", operations, err)
+	}
+	// The case of the file itself can be corrected.
+	application.files[0].Path = filepath.Join(movieRoot, folder, "dune (2021).mkv")
+	if operations, _, err := application.organizeOperations(); err != nil || len(operations) != 1 {
+		t.Fatalf("operations = %#v, %v", operations, err)
 	}
 }
 
