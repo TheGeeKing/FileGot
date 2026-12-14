@@ -373,3 +373,39 @@ func TestRecoverSettlesDeletedFile(t *testing.T) {
 	delete(want, "downloads/e1.mkv")
 	assertTree(t, base, want)
 }
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+}
+
+// Moving a relative link breaks it, and Undo could not find it again.
+func TestOrganizeRefusesSymbolicLinks(t *testing.T) {
+	base, operations := libraryFixture(t)
+	link := filepath.Join(base, "downloads", "link.mkv")
+	symlink(t, "e1.mkv", link)
+	operations[0].From = link
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	if err := manager.Apply(operations); err == nil {
+		t.Fatal("a symbolic link was moved")
+	}
+	if _, err := os.Stat(link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBrokenLinkAtDestinationIsNotOverwritten(t *testing.T) {
+	base, operations := libraryFixture(t)
+	destination := filepath.Join(base, "TV", "taken.mkv")
+	symlink(t, filepath.Join(base, "unmounted.mkv"), destination)
+	operations[0].To = destination
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	if err := manager.Apply(operations); err == nil {
+		t.Fatal("a broken link was overwritten")
+	}
+	if _, err := os.Lstat(destination); err != nil {
+		t.Fatal(err)
+	}
+}
