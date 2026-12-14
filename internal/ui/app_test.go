@@ -196,13 +196,13 @@ func TestContextActionsFollowSelection(t *testing.T) {
 		selectedRows:    map[int]bool{0: true},
 	}
 
-	renameItem, metadataItem, reviewItem, removeItem := application.contextActions()
+	renameItem, _, metadataItem, reviewItem, removeItem := application.contextActions()
 	if renameItem.Disabled || metadataItem.Disabled || reviewItem.Disabled || removeItem.Disabled {
 		t.Fatal("single ready row should expose Rename, Write Metadata, Review, and Remove")
 	}
 
 	application.selectRow(1, fyne.KeyModifierControl)
-	renameItem, metadataItem, reviewItem, removeItem = application.contextActions()
+	renameItem, _, metadataItem, reviewItem, removeItem = application.contextActions()
 	if renameItem.Disabled {
 		t.Fatal("selection containing a ready row should expose Rename")
 	}

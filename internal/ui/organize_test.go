@@ -1,0 +1,127 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/TheGeeKing/FileGot/internal/media"
+)
+
+// organizeFixture loads one matched movie and one matched episode, and
+// configures the library folders that are asked for.
+func organizeFixture(t *testing.T, movies, shows bool) (application *Application, movieRoot, tvRoot string) {
+	t.Helper()
+	application = newTestApplication(t)
+	application.window.Show()
+	t.Cleanup(application.window.Close)
+	base := t.TempDir()
+	movieRoot, tvRoot = filepath.Join(base, "Movies"), filepath.Join(base, "TV")
+	options := application.settings.Load()
+	if movies {
+		options.MovieLibrary = movieRoot
+	}
+	if shows {
+		options.TVLibrary = tvRoot
+	}
+	if err := application.settings.Save(options); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{movieRoot, tvRoot} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	application.files = []media.File{{
+		Path: filepath.Join(base, "dune.mkv"), Proposed: "Dune (2021).mkv", Status: media.Ready,
+		Candidate: media.Candidate{ID: 1, Kind: media.Movie, Title: "Dune", Year: 2021},
+	}, {
+		Path: filepath.Join(base, "s.mkv"), Proposed: "Show - S01E02 - Two.mkv", Status: media.Ready,
+		Candidate: media.Candidate{
+			ID: 2, Kind: media.Episode, Title: "Show", SeriesYear: 2020, Season: 1, Episode: 2,
+		},
+	}}
+	for _, file := range application.files {
+		if err := os.WriteFile(file.Path, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	application.refresh()
+	return application, movieRoot, tvRoot
+}
+
+func TestOrganizeOperationsUseLibraryLayouts(t *testing.T) {
+	application, movieRoot, tvRoot := organizeFixture(t, true, true)
+
+	operations, skipped, err := application.organizeOperations()
+	if err != nil || skipped != 0 || len(operations) != 2 {
+		t.Fatalf("operations = %#v, %d skipped, %v", operations, skipped, err)
+	}
+	for index, want := range []string{
+		filepath.Join(movieRoot, "Dune (2021)", "Dune (2021).mkv"),
+		filepath.Join(tvRoot, "Show (2020)", "Season 01", "Show - S01E02 - Two.mkv"),
+	} {
+		if operations[index].To != want {
+			t.Errorf("destination %d = %s, want %s", index, operations[index].To, want)
+		}
+	}
+}
+
+func TestBlankLibraryDisablesItsMediaType(t *testing.T) {
+	application, _, _ := organizeFixture(t, true, false)
+	operations, skipped, err := application.organizeOperations()
+	if err != nil || skipped != 1 || len(operations) != 1 {
+		t.Fatalf("operations = %#v, %d skipped, %v", operations, skipped, err)
+	}
+
+	application, _, _ = organizeFixture(t, false, false)
+	if application.canOrganize() || !application.organizeButton.Disabled() {
+		t.Fatal("Organize should be unavailable without a library folder")
+	}
+	if !application.canRename() {
+		t.Fatal("Rename should not depend on library folders")
+	}
+}
+
+func TestOrganizeShowsDestinationsBeforeMoving(t *testing.T) {
+	application, movieRoot, _ := organizeFixture(t, true, true)
+	options := application.settings.Load()
+	options.ConfirmRename = false
+	if err := application.settings.Save(options); err != nil {
+		t.Fatal(err)
+	}
+	source := application.files[0].Path
+	destination := filepath.Join(movieRoot, "Dune (2021)", "Dune (2021).mkv")
+
+	application.confirmOrganize()
+
+	operations, _, _ := application.organizeOperations()
+	if !dialogShows(application, "Move 2 file(s)?") || !strings.Contains(organizePreview(operations), destination) {
+		t.Fatal("the destinations were not shown")
+	}
+	if _, err := os.Stat(source); err != nil {
+		t.Fatalf("a file moved before confirmation: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(destination)); !os.IsNotExist(err) {
+		t.Fatalf("a folder was created before confirmation: %v", err)
+	}
+}
+
+func TestOrganizeReportsInvalidLibraryWithoutMoving(t *testing.T) {
+	application, movieRoot, _ := organizeFixture(t, true, true)
+	if err := os.Remove(movieRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	application.confirmOrganize()
+
+	if !dialogShows(application, "ibrary folder") {
+		t.Fatal("the missing library folder was not reported")
+	}
+	for _, file := range application.files {
+		if _, err := os.Stat(file.Path); err != nil {
+			t.Fatalf("a source file was affected: %v", err)
+		}
+	}
+}
