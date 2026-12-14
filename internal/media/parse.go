@@ -63,7 +63,7 @@ func Parse(path string) Parsed {
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 
 	if match := multiEpisodePattern.FindStringSubmatch(base); match != nil {
-		query, year := titleAndYear(base[:strings.Index(strings.ToLower(base), strings.ToLower(match[0]))])
+		query, year := filenameTitleAndYear(base[:strings.Index(strings.ToLower(base), strings.ToLower(match[0]))])
 		query, year = parentFallback(path, query, year)
 		return Parsed{
 			Kind:         Episode,
@@ -77,7 +77,7 @@ func Parse(path string) Parsed {
 
 	for _, pattern := range []*regexp.Regexp{seasonEpisodePattern, xEpisodePattern} {
 		if match := pattern.FindStringSubmatch(base); match != nil {
-			query, year := titleAndYear(match[1])
+			query, year := filenameTitleAndYear(match[1])
 			query, year = parentFallback(path, query, year)
 			return Parsed{
 				Kind:    Episode,
@@ -90,7 +90,7 @@ func Parse(path string) Parsed {
 	}
 
 	if match := showEpisodePattern.FindStringSubmatch(base); match != nil {
-		query, year := titleAndYear(match[1])
+		query, year := filenameTitleAndYear(match[1])
 		query, year = parentFallback(path, query, year)
 		return Parsed{Kind: Episode, Query: query, Year: year, ShowEpisode: atoi(match[2])}
 	}
@@ -104,7 +104,7 @@ func Parse(path string) Parsed {
 		}
 	}
 
-	query, year := titleAndYear(base)
+	query, year := filenameTitleAndYear(base)
 	return Parsed{Kind: Movie, Query: query, Year: year}
 }
 
@@ -168,14 +168,34 @@ func parentFallback(path, query string, year int) (string, int) {
 	return hints[0].Query, hints[0].Year
 }
 
+// filenameTitleAndYear is titleAndYear for a name that must hold a title, so a
+// year alone is one, as in 1917.mkv. A folder named 2019 may just sort by year.
+func filenameTitleAndYear(value string) (string, int) {
+	title, year := titleAndYear(value)
+	if title == "" && year > 0 {
+		return strconv.Itoa(year), 0
+	}
+	return title, year
+}
+
+// titleAndYear takes the last year as the release year, since an earlier one
+// belongs to the title, as in Blade Runner 2049 (2017).
 func titleAndYear(value string) (string, int) {
-	year := 0
-	if match := yearPattern.FindStringSubmatch(value); match != nil {
-		candidate := atoi(match[1])
-		if candidate <= time.Now().Year()+1 {
-			year = candidate
-			value = strings.Replace(value, match[1], " ", 1)
+	year, start, end := 0, 0, 0
+	for offset := 0; ; {
+		match := yearPattern.FindStringSubmatchIndex(value[offset:])
+		if match == nil {
+			break
 		}
+		// Stop right after the digits: one separator may be between two years.
+		from, to := offset+match[2], offset+match[3]
+		if candidate := atoi(value[from:to]); candidate <= time.Now().Year()+1 {
+			year, start, end = candidate, from, to
+		}
+		offset = to
+	}
+	if year > 0 {
+		value = value[:start] + " " + value[end:]
 	}
 	return cleanTitle(value), year
 }

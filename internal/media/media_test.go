@@ -53,6 +53,46 @@ func TestParse(t *testing.T) {
 			want: Parsed{Kind: Movie, Query: "The French Connection", Year: 1971},
 		},
 		{
+			name: "title ending in a future year",
+			path: "Blade.Runner.2049.2017.1080p.mkv",
+			want: Parsed{Kind: Movie, Query: "Blade Runner 2049", Year: 2017},
+		},
+		{
+			name: "title ending in a past year",
+			path: "Wonder.Woman.1984.2020.mkv",
+			want: Parsed{Kind: Movie, Query: "Wonder Woman 1984", Year: 2020},
+		},
+		{
+			name: "title that is a year",
+			path: "1917.2019.1080p.mkv",
+			want: Parsed{Kind: Movie, Query: "1917", Year: 2019},
+		},
+		{
+			name: "title that is a year before a year in parentheses",
+			path: "2012 (2009).mkv",
+			want: Parsed{Kind: Movie, Query: "2012", Year: 2009},
+		},
+		{
+			name: "title starting with a year",
+			path: "2001.A.Space.Odyssey.1968.mkv",
+			want: Parsed{Kind: Movie, Query: "2001 A Space Odyssey", Year: 1968},
+		},
+		{
+			name: "title that is a year without a release year",
+			path: "1917.1080p.mkv",
+			want: Parsed{Kind: Movie, Query: "1917"},
+		},
+		{
+			name: "show that is a year",
+			path: filepath.Join("home", "Downloads", "1923.S01E02.mkv"),
+			want: Parsed{Kind: Episode, Query: "1923", Season: 1, Episode: 2},
+		},
+		{
+			name: "year before the title",
+			path: "2019 - Parasite.mkv",
+			want: Parsed{Kind: Movie, Query: "Parasite", Year: 2019},
+		},
+		{
 			name: "empty parentheses after year",
 			path: "Astérix et les Indiens (1994).mkv",
 			want: Parsed{Kind: Movie, Query: "Astérix et les Indiens", Year: 1994},
