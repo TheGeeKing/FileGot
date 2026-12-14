@@ -92,6 +92,33 @@ func (manager *Manager) restoreDates(operations []journalOperation) error {
 	return nil
 }
 
+// reapplyDates dates again the files whose old timestamps an interrupted revert had
+// already restored, and which are back at their From names. A file changed since
+// the rename keeps its timestamps.
+func (manager *Manager) reapplyDates(operations []journalOperation) error {
+	var failures []error
+	for _, operation := range operations {
+		if operation.Dates == nil {
+			continue
+		}
+		info, err := os.Stat(operation.From)
+		if err == nil && !info.ModTime().Equal(operation.Dates.PreviousModified) {
+			continue
+		}
+		var created time.Time
+		if operation.Dates.PreviousCreated != nil {
+			created = operation.Dates.Set
+		}
+		if err == nil {
+			err = manager.setTimes(operation.From, operation.Dates.Set, created)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("set date of %s: %w", operation.From, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
 // setFileTimes sets the modification time and, when created is not zero, the
 // creation time. The access time is left alone.
 func setFileTimes(path string, modified, created time.Time) error {
