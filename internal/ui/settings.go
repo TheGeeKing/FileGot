@@ -3,10 +3,12 @@ package ui
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/TheGeeKing/FileGot/internal/media"
@@ -153,6 +155,26 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		container.NewTabItem("Episode", episodeReference),
 	)
 
+	movieLibrary := widget.NewEntry()
+	movieLibrary.SetPlaceHolder("Blank: do not organize movies")
+	movieLibrary.SetText(current.MovieLibrary)
+	tvLibrary := widget.NewEntry()
+	tvLibrary.SetPlaceHolder("Blank: do not organize TV episodes")
+	tvLibrary.SetText(current.TVLibrary)
+	browse := func(target *widget.Entry) *widget.Button {
+		return widget.NewButton("Browse", func() {
+			dialog.ShowFolderOpen(func(uri fyne.ListableURI, err error) {
+				if err != nil {
+					dialog.ShowError(err, window)
+					return
+				}
+				if uri != nil {
+					target.SetText(filepath.FromSlash(uri.Path()))
+				}
+			}, window)
+		})
+	}
+
 	scanSubfolders := widget.NewCheck("Scan subfolders", nil)
 	scanSubfolders.SetChecked(current.ScanSubfolders)
 	autoMatch := widget.NewCheck("Match automatically after adding files", nil)
@@ -225,6 +247,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 			MediaInfoExecutable: mediaInfoExecutable.Text,
 			NamingMode:          mode, MoviePattern: simpleMovie, EpisodePattern: simpleEpisode,
 			MovieTemplate: advancedMovie, EpisodeTemplate: advancedEpisode,
+			MovieLibrary: movieLibrary.Text, TVLibrary: tvLibrary.Text,
 			ScanSubfolders: scanSubfolders.Checked, AutoMatch: autoMatch.Checked,
 			IncludeSpecials: includeSpecials.Checked,
 			ConfirmRename:   confirmRename.Checked, IgnoreHidden: ignoreHidden.Checked,
@@ -331,6 +354,8 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	preferOriginal.OnChanged = func(bool) { refreshValidation() }
 	includeAdult.OnChanged = func(bool) { refreshValidation() }
 	mediaInfoExecutable.OnChanged = func(string) { refreshValidation() }
+	movieLibrary.OnChanged = func(string) { refreshValidation() }
+	tvLibrary.OnChanged = func(string) { refreshValidation() }
 	scanSubfolders.OnChanged = func(bool) { refreshValidation() }
 	autoMatch.OnChanged = func(bool) { refreshValidation() }
 	includeSpecials.OnChanged = func(bool) { refreshValidation() }
@@ -442,6 +467,18 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		"Naming",
 		container.NewBorder(namingControls, nil, nil, nil, referenceTabs),
 	)
+	libraryHelp := widget.NewLabel("Organize moves matched files into these folders, which must exist " +
+		"on the same drive as the files:\n" +
+		"Movies: Movie Title (Year)\\file\n" +
+		"TV: Series Title (Year)\\Season 01\\file")
+	libraryHelp.Wrapping = fyne.TextWrapWord
+	libraryTab := container.NewTabItem("Library", container.NewVBox(
+		widget.NewForm(
+			widget.NewFormItem("Movie library", container.NewBorder(nil, nil, nil, browse(movieLibrary), movieLibrary)),
+			widget.NewFormItem("TV library", container.NewBorder(nil, nil, nil, browse(tvLibrary), tvLibrary)),
+		),
+		libraryHelp,
+	))
 	behaviorTab := container.NewTabItem("Behavior", container.NewVBox(
 		scanSubfolders,
 		autoMatch,
@@ -481,6 +518,8 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		applyingMode = false
 		namingMode.SetSelected(mode)
 		presetSelect.Enable()
+		movieLibrary.SetText(defaults.MovieLibrary)
+		tvLibrary.SetText(defaults.TVLibrary)
 		scanSubfolders.SetChecked(defaults.ScanSubfolders)
 		autoMatch.SetChecked(defaults.AutoMatch)
 		includeSpecials.SetChecked(defaults.IncludeSpecials)
@@ -507,7 +546,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		refreshValidation()
 	})
 
-	tabs := container.NewAppTabs(providerTab, mediaInfoTab, namingTab, behaviorTab)
+	tabs := container.NewAppTabs(providerTab, mediaInfoTab, namingTab, libraryTab, behaviorTab)
 	footer := container.NewBorder(nil, nil, restoreButton, container.NewHBox(cancelButton, saveButton), validation)
 	window.SetContent(container.NewBorder(nil, footer, nil, nil, tabs))
 	window.Resize(fyne.NewSize(1040, 700))
