@@ -1276,6 +1276,68 @@ func TestNamingPatternRefreshesExpectedAndPairedRows(t *testing.T) {
 	}
 }
 
+func TestSavedNamingAppliesToMatchedRows(t *testing.T) {
+	application := newTestApplication(t)
+	episode := media.Candidate{ID: 1, Kind: media.Episode, Title: "Show", Season: 1, Episode: 1, EpisodeTitle: "Pilot"}
+	application.files = []media.File{
+		{Path: filepath.Join("media", "matched.mkv"), Candidate: episode, Status: media.Ready, Proposed: "old.mkv"},
+		{Path: filepath.Join("media", "review.mkv"), Status: media.Review, Message: "choose a TMDB series"},
+		{Path: filepath.Join("media", "unmatched.mkv"), Status: media.Error, Message: "TMDB is down"},
+	}
+	options := application.settings.Load()
+	options.EpisodePattern = "{series}.S{season}E{episode}"
+	if err := application.settings.Save(options); err != nil {
+		t.Fatal(err)
+	}
+
+	application.refreshNames()
+	application.tasks.Wait()
+
+	if got := application.files[0]; got.Proposed != "Show.S01E01.mkv" || got.Status != media.Ready {
+		t.Errorf("matched row = %s %q, want the new pattern", got.Status, got.Proposed)
+	}
+	for _, file := range application.files[1:] {
+		if file.Status == media.Ready || file.Proposed != "" || file.Message == "" {
+			t.Errorf("row without a match changed: %#v", file)
+		}
+	}
+}
+
+func TestSavedNamingClearsNamingErrors(t *testing.T) {
+	application := newTestApplication(t)
+	episode := media.Candidate{ID: 1, Kind: media.Episode, Title: "Show", Season: 1, Episode: 1, EpisodeTitle: "Pilot"}
+	application.files = []media.File{
+		{Path: filepath.Join("media", "missing.mkv"), Imported: true, Candidate: episode, Status: media.Ready, Proposed: "a.mkv"},
+		{Path: filepath.Join("media", "missing.mkv"), Candidate: episode, Status: media.Ready, Proposed: "b.mkv"},
+		{Imported: true, Candidate: episode, Status: media.Expected, Proposed: "c"},
+	}
+	save := func(mode, template string) {
+		t.Helper()
+		options := application.settings.Load()
+		options.NamingMode, options.EpisodeTemplate = mode, template
+		if err := application.settings.Save(options); err != nil {
+			t.Fatal(err)
+		}
+		application.refreshNames()
+		application.tasks.Wait()
+	}
+
+	// The media cannot be probed, so a template that needs it fails.
+	save(settings.NamingAdvanced, "{n} {vf}")
+	for _, file := range application.files {
+		if file.Status != media.Error || file.Message == "" {
+			t.Fatalf("row should report the naming error: %#v", file)
+		}
+	}
+
+	save(settings.NamingSimple, "{n}")
+	for index, want := range []media.Status{media.Ready, media.Ready, media.Expected} {
+		if file := application.files[index]; file.Status != want || file.Proposed == "" {
+			t.Errorf("row %d = %s %q, want %s", index, file.Status, file.Proposed, want)
+		}
+	}
+}
+
 func TestAllSeasonImportFiltersSpecialsAndFailsAtomically(t *testing.T) {
 	seasons := []tmdb.Season{
 		{Name: "Specials", SeasonNumber: 0},

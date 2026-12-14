@@ -2235,7 +2235,7 @@ func (application *Application) refreshProposedNames() error {
 	files := append([]media.File(nil), application.files...)
 	options := application.settings.Load()
 	for index, file := range files {
-		if !file.Imported {
+		if !file.Imported && !renamable(file) {
 			continue
 		}
 		template := namingTemplate(options, file.Candidate.Kind)
@@ -2258,10 +2258,25 @@ func (application *Application) refreshProposedNames() error {
 			continue
 		}
 		files[index].Proposed = proposed
-		files[index].Message = ""
+		if file.Path == "" {
+			files[index].Status = media.Expected
+			files[index].Message = "waiting for a local file"
+			continue
+		}
+		files[index].Status = media.Ready
+		if !isMetadataWriteFailure(file) {
+			files[index].Message = ""
+		}
 	}
 	application.files = files
 	return nil
+}
+
+// renamable reports whether file has a match to name it after, even if that
+// failed before.
+func renamable(file media.File) bool {
+	return file.Path != "" && file.Candidate.ID != 0 &&
+		(file.Status == media.Ready || file.Status == media.Error)
 }
 
 func namingTemplate(options settings.Settings, kind media.Kind) string {

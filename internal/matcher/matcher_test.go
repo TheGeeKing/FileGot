@@ -200,6 +200,23 @@ func TestMatchUsesFilenameAndParentIDs(t *testing.T) {
 	}
 }
 
+func TestFailedRematchForgetsThePreviousMatch(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	options := settings.Defaults()
+	options.TMDBToken = "token"
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+
+	got := engine.Match(context.Background(), []media.File{{
+		Path: "Dune.mkv", Parsed: media.Parse("Dune.mkv"), Status: media.Ready,
+		Candidate: media.Candidate{ID: 1, Kind: media.Movie, Title: "Dune"}, Proposed: "Dune (2021).mkv",
+	}}, options)
+
+	if got[0].Status != media.Error || got[0].Candidate.ID != 0 {
+		t.Fatalf("failed rematch = %s with candidate %d, want an error without one", got[0].Status, got[0].Candidate.ID)
+	}
+}
+
 func TestAmbiguousMovieRequiresReview(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
