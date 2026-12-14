@@ -223,6 +223,77 @@ func TestContextActionsFollowSelection(t *testing.T) {
 	}
 }
 
+func TestRowsStayVisibleWhenScrolledListShrinks(t *testing.T) {
+	for _, testCase := range []struct {
+		name      string
+		remaining int
+		added     int
+		wantRows  []int
+	}{
+		{name: "all files renamed before a new drop", added: 3, wantRows: []int{1, 2, 3}},
+		{name: "some files remain", remaining: 30, wantRows: []int{25, 30}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			application := newTestApplication(t)
+			application.window.Resize(fyne.NewSize(1100, 650))
+			files := func(prefix string, count int) []media.File {
+				result := make([]media.File, count)
+				for index := range result {
+					result[index].Path = fmt.Sprintf("%s%d.mkv", prefix, index)
+				}
+				return result
+			}
+			application.files = files("old", 100)
+			application.refresh()
+			application.table.ScrollTo(widget.TableCellID{Row: 100})
+
+			application.files = application.files[:testCase.remaining]
+			application.refresh()
+
+			drawn := make(map[int]bool)
+			update := application.table.UpdateCell
+			application.table.UpdateCell = func(id widget.TableCellID, object fyne.CanvasObject) {
+				drawn[id.Row] = true
+				update(id, object)
+			}
+			application.files = append(application.files, files("new", testCase.added)...)
+			application.refresh()
+
+			for _, row := range testCase.wantRows {
+				if !drawn[row] {
+					t.Fatalf("drawn rows = %v, want them to include %v", drawn, testCase.wantRows)
+				}
+			}
+		})
+	}
+}
+
+func TestRefreshWhileMinimizedKeepsScrollPosition(t *testing.T) {
+	application := newTestApplication(t)
+	application.window.Resize(fyne.NewSize(1100, 650))
+	application.files = make([]media.File, 100)
+	for index := range application.files {
+		application.files[index].Path = fmt.Sprintf("%d.mkv", index)
+	}
+	application.refresh()
+	size := application.table.Size()
+
+	application.table.Resize(fyne.NewSize(0, 0))
+	application.refresh()
+	application.table.Resize(size)
+
+	drawn := make(map[int]bool)
+	update := application.table.UpdateCell
+	application.table.UpdateCell = func(id widget.TableCellID, object fyne.CanvasObject) {
+		drawn[id.Row] = true
+		update(id, object)
+	}
+	application.refresh()
+	if !drawn[1] {
+		t.Fatalf("drawn rows = %v, want the list still at the top", drawn)
+	}
+}
+
 func TestRemoveSelectedRows(t *testing.T) {
 	application := newTestApplication(t)
 	application.files = []media.File{
