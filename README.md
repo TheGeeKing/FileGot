@@ -80,14 +80,29 @@ Patterns name files, not folders: `/` and `\` are only allowed inside `{…}`, a
 a quoted string there cannot contain a `..` folder. A preset holds no
 credentials or other settings.
 
+## Libraries
+
+**Organize** moves matched files into the folders set in **Settings → Library**,
+after showing every destination. A blank folder leaves that media type where it
+is. **Rename** never moves a file out of its folder.
+
+```text
+Movies/Movie Title (Year)/Movie Title (Year).ext
+TV/Series Title (Year)/Season 01/Series Title - S01E02 - Episode Title.ext
+```
+
 ## Safety
 
 FileGot validates the complete batch before renaming. It never overwrites an
 unrelated file, stages changes through same-directory temporary names, rolls
 back failures, and persists a journal for startup recovery.
 
-**History** lists completed rename batches, newest first, across restarts. Open
+**History** lists completed batches, newest first, across restarts. Open
 one to revert all of its files or only some of them. A revert needs
 confirmation and follows the same all-or-nothing rules as a rename.
+
+Organize has the same guarantees, and **History** can revert its files too. It
+only moves files within one filesystem. A revert removes the folders it empties
+only if FileGot created them.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
