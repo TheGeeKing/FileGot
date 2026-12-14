@@ -129,6 +129,16 @@ func (stored history) problems(index int, files []int) map[int]string {
 			}
 		}
 	}
+	// A file that this batch or an earlier one put back since is not the one
+	// renamed to that path either.
+	putBack := make(map[string]bool)
+	for _, older := range stored.Batches[:index+1] {
+		for _, file := range older.Files {
+			if file.RevertedAt != nil && !file.RevertedAt.Before(batch.CompletedAt) {
+				putBack[pathKey(file.From)] = true
+			}
+		}
+	}
 	for _, position := range files {
 		file := batch.Files[position]
 		switch info, err := os.Stat(file.To); {
@@ -138,6 +148,8 @@ func (stored history) problems(index int, files []int) map[int]string {
 			problems[position] = "a later batch renamed this path; revert that batch first"
 		case errors.Is(err, fs.ErrNotExist):
 			problems[position] = "the renamed file is missing"
+		case putBack[pathKey(file.To)]:
+			problems[position] = "the renamed file was replaced by one that was reverted"
 		case err != nil:
 			problems[position] = err.Error()
 		case info.IsDir():

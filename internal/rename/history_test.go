@@ -330,3 +330,31 @@ func TestUnsavedRollbackStaysRecoverable(t *testing.T) {
 		}
 	}
 }
+
+// A file that was put back at a path must not be taken for the one that an
+// unreverted rename left there and that has since disappeared.
+func TestRevertDoesNotMoveAnotherRevertedFile(t *testing.T) {
+	root := t.TempDir()
+	a, b, x := filepath.Join(root, "a.mkv"), filepath.Join(root, "b.mkv"), filepath.Join(root, "x.mkv")
+	writeFile(t, a, "first")
+	writeFile(t, x, "second")
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	for _, operation := range []Operation{{From: a, To: b}, {From: x, To: a}} {
+		if err := manager.Apply([]Operation{operation}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	older, newer := batchesOf(t, manager)[1].ID, batchesOf(t, manager)[0].ID
+	if err := os.Remove(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Revert(older, []int{0}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertStates(t, manager, newer, "blocked")
+	if err := manager.Revert(newer, []int{0}); err == nil {
+		t.Fatal("the file of another batch was moved")
+	}
+	assertFiles(t, root, map[string]string{"a.mkv": "first"})
+}
