@@ -737,6 +737,10 @@ func setError(file *media.File, err error) {
 	file.Status = media.Error
 	file.Message = err.Error()
 	file.Proposed = ""
+	// An imported row keeps the episode it stands for.
+	if !file.Imported {
+		file.Candidate = media.Candidate{}
+	}
 }
 
 func first(candidates []media.Candidate) media.Candidate {
