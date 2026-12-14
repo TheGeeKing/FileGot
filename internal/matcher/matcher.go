@@ -479,9 +479,13 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 			enrichEpisodeEmbedded(ctx, matcher.client, &candidate, options)
 		}
 	}
-	// File dates want the same regional theatrical date as embedded metadata.
-	if candidate.Kind == media.Movie && (options.WriteEmbeddedMetadata || options.SetFileDates) {
+	if candidate.Kind == media.Movie && options.WriteEmbeddedMetadata {
 		enrichMovieEmbedded(ctx, matcher.client, &candidate, options)
+	} else if candidate.Kind == media.Movie && options.SetFileDates {
+		dates, err := matcher.client.MovieReleaseDates(ctx, candidate.ID, localeCountry(options.Language))
+		if err == nil {
+			setRegionalReleaseDate(&candidate, dates)
+		}
 	}
 
 	if options.NamingMode == settings.NamingAdvanced &&
@@ -569,12 +573,23 @@ func enrichMovieEmbedded(ctx context.Context, client *tmdb.Client, candidate *me
 				candidate.LawRating = release.Certification
 			}
 		}
-		if regional := preferredMovieReleaseDate(dates); regional != "" {
-			candidate.ReleaseDate = regional
-		}
+		setRegionalReleaseDate(candidate, dates)
 	}
 	if credits, err := client.MovieCredits(ctx, candidate.ID); err == nil {
 		candidate.Directors, candidate.Writers, candidate.Actors = creditNames(credits, 5)
+	}
+}
+
+// setRegionalReleaseDate prefers the regional theatrical date. Any other regional
+// date only fills a gap: a country may list nothing but a much later disc.
+func setRegionalReleaseDate(candidate *media.Candidate, dates []tmdb.ReleaseDate) {
+	theatrical := slices.DeleteFunc(slices.Clone(dates), func(date tmdb.ReleaseDate) bool {
+		return date.Type != 2 && date.Type != 3
+	})
+	if regional := preferredMovieReleaseDate(theatrical); regional != "" {
+		candidate.ReleaseDate = regional
+	} else if candidate.ReleaseDate == "" {
+		candidate.ReleaseDate = preferredMovieReleaseDate(dates)
 	}
 }
 
