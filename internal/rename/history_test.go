@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -270,8 +271,12 @@ func TestUnreadableHistoryIsNotReplaced(t *testing.T) {
 	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
 	writeFile(t, manager.journalPath, `{"version": 99}`)
 
-	if err := manager.Apply([]Operation{{From: path, To: filepath.Join(root, "new.mkv")}}); err == nil {
-		t.Fatal("rename over an unreadable history should be refused")
+	err := manager.Apply([]Operation{{From: path, To: filepath.Join(root, "new.mkv")}})
+	if err == nil || !strings.Contains(err.Error(), manager.journalPath) {
+		t.Fatalf("rename over an unreadable history = %v, want an error naming the file", err)
+	}
+	if _, err := manager.History(); err == nil || !strings.Contains(err.Error(), manager.journalPath) {
+		t.Fatalf("unreadable history = %v, want an error naming the file", err)
 	}
 	if content, _ := os.ReadFile(manager.journalPath); string(content) != `{"version": 99}` {
 		t.Fatalf("history was replaced: %s", content)
