@@ -20,6 +20,7 @@ func TestFileDate(t *testing.T) {
 		{"episode", media.Candidate{Kind: media.Episode, AirDate: "2024-03-02", ReleaseDate: "2020-01-01"}, noon},
 		{"episode without air date", media.Candidate{Kind: media.Episode, ReleaseDate: "2024-03-02", SeriesYear: 2024}, time.Time{}},
 		{"year only", media.Candidate{Kind: media.Movie, ReleaseDate: "2024", Year: 2024}, time.Time{}},
+		{"placeholder year", media.Candidate{Kind: media.Movie, ReleaseDate: "0001-01-01"}, time.Time{}},
 		{"invalid", media.Candidate{Kind: media.Movie, ReleaseDate: "2024-13-40"}, time.Time{}},
 	} {
 		if got := fileDate(test.candidate); !got.Equal(test.want) {

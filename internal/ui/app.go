@@ -2098,7 +2098,8 @@ func fileDate(candidate media.Candidate) time.Time {
 		value = candidate.AirDate
 	}
 	day, err := time.Parse(time.DateOnly, value)
-	if err != nil {
+	// Placeholder years such as 0001 do not fit in a file timestamp.
+	if err != nil || day.Year() < 1800 || day.Year() > 2200 {
 		return time.Time{}
 	}
 	return time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, time.Local)
