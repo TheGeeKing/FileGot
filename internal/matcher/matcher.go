@@ -407,6 +407,7 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 	file.Candidates = nil
 	candidate.Season = file.Parsed.Season
 	candidate.Episode = file.Parsed.Episode
+	candidate.Episodes = file.Parsed.Episodes
 
 	if candidate.Kind == media.Episode {
 		if file.Parsed.ShowEpisode > 0 {
@@ -425,33 +426,51 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 			setError(&file, err)
 			return file
 		}
-		var episode tmdb.Episode
-		for _, current := range episodes {
-			if current.EpisodeNumber == candidate.Episode {
-				episode = current
-				break
+		numbers := candidate.Episodes
+		if len(numbers) == 0 {
+			numbers = []int{candidate.Episode}
+		}
+		var titles, originalTitles []string
+		for position, number := range numbers {
+			index := slices.IndexFunc(episodes, func(episode tmdb.Episode) bool {
+				return episode.EpisodeNumber == number
+			})
+			if index < 0 {
+				setError(&file, fmt.Errorf("TMDB season %d has no episode %d", candidate.Season, number))
+				return file
+			}
+			episode := episodes[index]
+			title := chooseTitle(episode.Name, episode.OriginalName, options.PreferOriginalTitle)
+			if title == "" {
+				title = fmt.Sprintf("Episode %02d", number)
+			}
+			originalTitle := episode.OriginalName
+			if options.WriteEmbeddedMetadata && originalTitle == "" && candidate.OriginalLanguage != "" {
+				original, err := matcher.client.EpisodeDetails(
+					ctx, candidate.ID, candidate.Season, number, candidate.OriginalLanguage,
+				)
+				if err == nil {
+					originalTitle = original.OriginalName
+				}
+			}
+			titles = append(titles, title)
+			if originalTitle != "" {
+				originalTitles = append(originalTitles, originalTitle)
+			}
+			if position == 0 {
+				candidate.EpisodeTMDBID = episode.ID
+				candidate.AirDate = episode.AirDate
+				candidate.Overview = episode.Overview
 			}
 		}
-		if episode.EpisodeNumber == 0 {
-			setError(&file, fmt.Errorf("TMDB season %d has no episode %d", candidate.Season, candidate.Episode))
-			return file
+		// A single TMDB episode ID would misidentify a file holding several.
+		if len(numbers) > 1 {
+			candidate.EpisodeTMDBID = 0
 		}
-		candidate.EpisodeTitle = chooseTitle(episode.Name, episode.OriginalName, options.PreferOriginalTitle)
-		candidate.EpisodeTMDBID = episode.ID
-		candidate.OriginalEpisodeTitle = episode.OriginalName
-		candidate.AirDate = episode.AirDate
-		candidate.Overview = episode.Overview
-		if candidate.EpisodeTitle == "" {
-			candidate.EpisodeTitle = fmt.Sprintf("Episode %02d", candidate.Episode)
-		}
-		if options.WriteEmbeddedMetadata && candidate.OriginalEpisodeTitle == "" &&
-			candidate.OriginalLanguage != "" {
-			original, err := matcher.client.EpisodeDetails(
-				ctx, candidate.ID, candidate.Season, candidate.Episode, candidate.OriginalLanguage,
-			)
-			if err == nil && original.OriginalName != "" {
-				candidate.OriginalEpisodeTitle = original.OriginalName
-			}
+		candidate.EpisodeTitle = strings.Join(titles, " + ")
+		candidate.OriginalEpisodeTitle = ""
+		if len(originalTitles) == len(numbers) {
+			candidate.OriginalEpisodeTitle = strings.Join(originalTitles, " + ")
 		}
 		if options.WriteEmbeddedMetadata {
 			enrichEpisodeEmbedded(ctx, matcher.client, &candidate, options)

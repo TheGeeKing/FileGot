@@ -31,6 +31,10 @@ type Parsed struct {
 	Episode      int
 	ShowEpisode  int
 	MultiEpisode bool
+	// Episodes lists every episode of a multi-episode file, Episode being the
+	// first. Problem says why its numbering is unsupported.
+	Episodes []int
+	Problem  string
 }
 
 type Candidate struct {
