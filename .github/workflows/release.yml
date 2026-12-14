@@ -150,11 +150,18 @@ jobs:
                 ls -la . cmd/filegot >&2 || true
                 exit 1
               fi
+              # FileGot looks for MediaInfo in tools/ beside the program. Its
+              # license has to come with it.
+              staging="$(mktemp -d)"
+              mkdir "${staging}/tools"
+              cp "${asset}" THIRD_PARTY_NOTICES.md "${staging}/"
+              cp tools/MediaInfo.exe "${staging}/tools/"
               # Git Bash has no zip; MSYS2's zip is not on this PATH. Use PowerShell.
-              asset_win="$(cygpath -w "${asset}")"
+              staging_win="$(cygpath -w "${staging}")"
               dest_win="$(cygpath -w "${dest}")"
               powershell.exe -NoProfile -Command \
-                "Compress-Archive -LiteralPath '${asset_win}' -DestinationPath '${dest_win}' -Force"
+                "Compress-Archive -Path '${staging_win}\\*' -DestinationPath '${dest_win}' -Force"
+              rm -rf "${staging}"
               ;;
             macOS)
               if [[ -d FileGot.app ]]; then
