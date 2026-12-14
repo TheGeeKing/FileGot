@@ -15,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/update"
 )
 
@@ -153,6 +154,10 @@ func (application *Application) installUpdate(release *update.Release) {
 			"Wait for the current operation to finish, then check for updates again.", application.window)
 		return
 	}
+	if application.renamer.HasPendingRecovery() {
+		application.offerRecovery()
+		return
+	}
 	executable, err := application.executable()
 	if err != nil {
 		dialog.ShowError(err, application.window)
@@ -208,7 +213,7 @@ func (application *Application) installUpdate(release *update.Release) {
 func (application *Application) finishUpdate(release *update.Release, executable, staged string) {
 	var err error
 	if application.renamer.HasPendingRecovery() {
-		err = errors.New("an interrupted rename must be recovered first")
+		err = rename.ErrPendingRecovery
 	} else {
 		err = update.Install(executable, staged)
 	}

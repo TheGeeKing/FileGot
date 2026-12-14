@@ -19,6 +19,10 @@ const (
 	untrackedVersion = 1
 )
 
+// ErrPendingRecovery reports that an interrupted rename has to be recovered
+// before anything else is renamed.
+var ErrPendingRecovery = errors.New("an interrupted rename must be recovered first")
+
 type Operation struct {
 	From string
 	To   string
@@ -61,6 +65,9 @@ func (manager *Manager) HasPendingRecovery() bool {
 }
 
 func (manager *Manager) Apply(operations []Operation) error {
+	if manager.HasPendingRecovery() {
+		return ErrPendingRecovery
+	}
 	record, err := manager.prepare(operations, "apply")
 	if err != nil {
 		return err
@@ -76,11 +83,7 @@ func (manager *Manager) Apply(operations []Operation) error {
 	}
 	record.State = "applied"
 	if err := manager.writeJournal(record); err != nil {
-		rollbackErr := manager.rollback(record)
-		if rollbackErr == nil {
-			_ = os.Remove(manager.journalPath)
-		}
-		return errors.Join(fmt.Errorf("durable undo could not be finalized; rename was reverted: %w", err), rollbackErr)
+		return errors.Join(fmt.Errorf("durable undo could not be finalized; rename was reverted: %w", err), manager.revert(record))
 	}
 	return nil
 }
@@ -122,6 +125,12 @@ func (manager *Manager) Recover() error {
 	if record.State != "pending" {
 		return errors.New("there is no interrupted rename to recover")
 	}
+	return manager.revert(record)
+}
+
+// revert rolls record back and then settles the journal: a reverted undo can be
+// undone again, and a reverted rename leaves nothing behind.
+func (manager *Manager) revert(record journal) error {
 	if err := manager.rollback(record); err != nil {
 		return err
 	}
@@ -136,7 +145,10 @@ func (manager *Manager) Recover() error {
 		record.Mode = "apply"
 		return manager.writeJournal(record)
 	}
-	return os.Remove(manager.journalPath)
+	if err := os.Remove(manager.journalPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clear rename journal: %w", err)
+	}
+	return nil
 }
 
 func (manager *Manager) prepare(operations []Operation, mode string) (journal, error) {
@@ -214,17 +226,15 @@ func preflight(operations []Operation) error {
 func (manager *Manager) execute(record journal) error {
 	for _, operation := range record.Ops {
 		if err := manager.rename(operation.From, operation.Temp); err != nil {
-			rollbackErr := manager.rollback(record)
-			return errors.Join(fmt.Errorf("stage %s: %w", operation.From, err), rollbackErr)
+			return errors.Join(fmt.Errorf("stage %s: %w", operation.From, err), manager.revert(record))
 		}
 	}
 	if err := manager.recordPlaced(record, func(journalOperation) bool { return true }); err != nil {
-		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.rollback(record))
+		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.revert(record))
 	}
 	for _, operation := range record.Ops {
 		if err := manager.rename(operation.Temp, operation.To); err != nil {
-			rollbackErr := manager.rollback(record)
-			return errors.Join(fmt.Errorf("rename %s: %w", operation.From, err), rollbackErr)
+			return errors.Join(fmt.Errorf("rename %s: %w", operation.From, err), manager.revert(record))
 		}
 	}
 	return nil
