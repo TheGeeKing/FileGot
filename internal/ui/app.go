@@ -55,8 +55,8 @@ type Application struct {
 	manualCheck     bool
 	// executable locates the program an update replaces.
 	executable func() (string, error)
-	// tasks tracks the matches, name refreshes, update checks and downloads
-	// still running.
+	// tasks tracks the matches, name refreshes, renames, update checks and
+	// downloads still running.
 	tasks sync.WaitGroup
 
 	clientMu    sync.Mutex
@@ -1969,7 +1969,7 @@ func (application *Application) applyOperations(operations []rename.Operation, w
 	application.busy = true
 	application.setStatus(wording.progress)
 	application.updateButtons()
-	go func() {
+	application.tasks.Go(func() {
 		err := application.renamer.Apply(operations)
 		metadataFailures := map[string]error(nil)
 		var writeErrors []error
@@ -2013,7 +2013,7 @@ func (application *Application) applyOperations(operations []rename.Operation, w
 			}
 			application.refresh()
 		})
-	}()
+	})
 }
 
 func applyEmbeddedMetadataAfterRename(
