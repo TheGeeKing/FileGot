@@ -17,10 +17,7 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
 )
 
-var (
-	nonAlphanumeric = regexp.MustCompile(`[^\pL\pN]+`)
-	seasonFolder    = regexp.MustCompile(`^(?:s|season|saison) ?\d+$`)
-)
+var nonAlphanumeric = regexp.MustCompile(`[^\pL\pN]+`)
 
 type Matcher struct {
 	client *tmdb.Client
@@ -385,7 +382,7 @@ func (matcher *Matcher) searchEpisodeGroup(
 // seasonFolderHints returns the folder titles of a file in a season folder. That
 // layout marks a show folder, so its title is trusted over the filename's.
 func seasonFolderHints(path string) []media.Parsed {
-	if !seasonFolder.MatchString(normalize(filepath.Base(filepath.Dir(path)))) {
+	if !media.IsSeasonFolder(filepath.Dir(path)) {
 		return nil
 	}
 	return media.ParentHints(path)

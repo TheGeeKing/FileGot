@@ -750,3 +750,17 @@ func TestMatchIgnoresASubfolderNameWhenTheFilenameHasNoTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchTrustsTheShowFolderAboveATaggedSeasonFolder(t *testing.T) {
+	engine := showSearchEngine(t, map[string]string{
+		"Breaking Bad": `{"id":1,"name":"Breaking Bad"}`,
+		"Pilot":        `{"id":2,"name":"Pilot"}`,
+	})
+	for _, folder := range []string{"Season 1", "Season.01.1080p.BluRay", "Season 1 [1080p]", "S01 {x265}"} {
+		file := parsedFile("Breaking Bad", folder, "Pilot.S01E01.mkv")
+		got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
+		if got.Status != media.Ready || got.Candidate.ID != 1 {
+			t.Errorf("%s = %s %q (%s), want Breaking Bad", got.Path, got.Status, got.Proposed, got.Message)
+		}
+	}
+}

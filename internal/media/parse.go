@@ -139,6 +139,12 @@ func identifierIn(name string) (Identifier, bool) {
 	return Identifier{}, false
 }
 
+// IsSeasonFolder reports whether a folder is named after a season alone, release
+// tags aside, as in Season 1 [1080p].
+func IsSeasonFolder(folder string) bool {
+	return seasonFolderPattern.MatchString(cleanTitle(filepath.Base(folder)))
+}
+
 func ParentHints(path string) []Parsed {
 	parent := filepath.Dir(filepath.Clean(path))
 	hints := make([]Parsed, 0, 2)
@@ -147,7 +153,7 @@ func ParentHints(path string) []Parsed {
 			break
 		}
 		name := cleanTitle(filepath.Base(parent))
-		if name != "" && !seasonFolderPattern.MatchString(name) {
+		if name != "" && !IsSeasonFolder(parent) {
 			query, year := titleAndYear(name)
 			hints = append(hints, Parsed{Kind: Episode, Query: query, Year: year})
 		}
