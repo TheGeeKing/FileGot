@@ -29,12 +29,6 @@ const (
 // relateShow reports whether local is known to belong to the show of expected.
 // Only the user may pair a file of another show.
 func relateShow(local, expected media.File) showRelation {
-	if local.Candidate.ID != 0 {
-		if local.Candidate.Kind == media.Episode && local.Candidate.ID == expected.Candidate.ID {
-			return sameShow
-		}
-		return anotherShow
-	}
 	// The parsed query of an expected episode keeps the localized title when the
 	// original one is preferred for naming.
 	names := []string{
@@ -43,6 +37,13 @@ func relateShow(local, expected media.File) showRelation {
 		showTitleKey(expected.Parsed.Query),
 	}
 	names = slices.DeleteFunc(names, func(name string) bool { return name == "" })
+	if match := local.Candidate; match.ID != 0 {
+		if match.TitleID() == expected.Candidate.TitleID() ||
+			match.Provider != expected.Candidate.Provider && sameTitle(match, expected.Candidate, names) {
+			return sameShow
+		}
+		return anotherShow
+	}
 	// Parsing the filename alone leaves out a title taken from a folder. Without an
 	// episode number, the name may hold an episode title or a release code instead
 	// of a show.
@@ -66,6 +67,17 @@ func relateShow(local, expected media.File) showRelation {
 		return unknownShow
 	}
 	return anotherShow
+}
+
+// sameTitle compares a match with the show of another provider, which has the
+// title keys names. Their IDs say nothing about each other.
+func sameTitle(match, show media.Candidate, names []string) bool {
+	if match.Kind != media.Episode ||
+		match.SeriesYear != 0 && show.SeriesYear != 0 && match.SeriesYear != show.SeriesYear {
+		return false
+	}
+	return slices.Contains(names, showTitleKey(match.Title)) ||
+		slices.Contains(names, showTitleKey(match.OriginalTitle))
 }
 
 func namesAnotherShow(local, expected media.File) bool {

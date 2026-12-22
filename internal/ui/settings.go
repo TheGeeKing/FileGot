@@ -35,6 +35,8 @@ func namingReferenceRows(mode string, kind media.Kind) []namingSyntaxRow {
 				{"{title}", "Movie title", "Dune: Part Two", "String"},
 				{"{year}", "Release year", "2024", "Integer"},
 				{"{tmdb_id}", "TMDB movie ID", "438631", "Integer"},
+				{"{provider}", "Metadata provider of the match", "tmdb", "String"},
+				{"{provider_id}", "Movie ID of that provider", "438631", "Integer"},
 			}
 		}
 		return []namingSyntaxRow{
@@ -44,6 +46,8 @@ func namingReferenceRows(mode string, kind media.Kind) []namingSyntaxRow {
 			{"{episode}", "Episode number with two digits", "03", "String"},
 			{"{episode_title}", "Episode title", "Long, Long Time", "String"},
 			{"{tmdb_id}", "TMDB series ID", "100088", "Integer"},
+			{"{provider}", "Metadata provider of the match", "tmdb", "String"},
+			{"{provider_id}", "Series ID of that provider", "100088", "Integer"},
 		}
 	}
 
@@ -96,6 +100,8 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	tokenEntry := widget.NewEntry()
 	tokenEntry.Password = true
 	tokenEntry.SetText(current.TMDBToken)
+	tvProvider := widget.NewSelect(providerLabels(), nil)
+	tvProvider.SetSelected(current.TVProvider.Label())
 	languages := append([]string(nil), fallbackLanguages...)
 	if !slices.Contains(languages, current.Language) {
 		languages = append(languages, current.Language)
@@ -256,6 +262,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	value := func() settings.Settings {
 		return settings.Settings{
 			TMDBToken: tokenEntry.Text, Language: languageSelect.Selected,
+			TVProvider:          providerLabeled(tvProvider.Selected),
 			PreferOriginalTitle: preferOriginal.Checked, IncludeAdult: includeAdult.Checked,
 			MediaInfoExecutable: mediaInfoExecutable.Text,
 			NamingMode:          mode, MoviePattern: simpleMovie, EpisodePattern: simpleEpisode,
@@ -296,7 +303,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 			OriginalTitle: "Dune: Part Two", Year: 2024,
 		}, technicalExample)
 		episodeExample, episodeErr := candidate.FormatNameWithMetadata("episode.mkv", media.Candidate{
-			ID: 100088, Kind: media.Episode, Title: "The Last of Us",
+			Provider: candidate.TVProvider, ID: 100088, Kind: media.Episode, Title: "The Last of Us",
 			OriginalTitle: "The Last of Us", SeriesYear: 2023,
 			Season: 1, Episode: 3, EpisodeTitle: "Long, Long Time",
 		}, technicalExample)
@@ -365,6 +372,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		refreshValidation()
 	}
 	tokenEntry.OnChanged = func(string) { refreshValidation() }
+	tvProvider.OnChanged = func(string) { refreshValidation() }
 	languageSelect.OnChanged = func(string) { refreshValidation() }
 	preferOriginal.OnChanged = func(bool) { refreshValidation() }
 	includeAdult.OnChanged = func(bool) { refreshValidation() }
@@ -435,7 +443,13 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		}()
 	}
 
-	providerTab := container.NewTabItem("TMDB", container.NewVBox(
+	providerHelp := widget.NewLabel("Movies always use TMDB, which needs a token. TVmaze needs none for series, " +
+		"but has no translations and no numbered specials. FileGot never switches provider by itself.")
+	providerHelp.Wrapping = fyne.TextWrapWord
+	providerTab := container.NewTabItem("Providers", container.NewVBox(
+		widget.NewForm(widget.NewFormItem("TV provider", tvProvider)),
+		providerHelp,
+		widget.NewLabelWithStyle("TMDB", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		widget.NewForm(
 			widget.NewFormItem("Read Access Token", tokenEntry),
 			widget.NewFormItem("Language", languageSelect),
@@ -530,6 +544,7 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		simpleMovie, simpleEpisode = defaults.MoviePattern, defaults.EpisodePattern
 		advancedMovie, advancedEpisode = defaults.MovieTemplate, defaults.EpisodeTemplate
 		tokenEntry.SetText(defaults.TMDBToken)
+		tvProvider.SetSelected(defaults.TVProvider.Label())
 		languageSelect.SetSelected(defaults.Language)
 		preferOriginal.SetChecked(defaults.PreferOriginalTitle)
 		includeAdult.SetChecked(defaults.IncludeAdult)

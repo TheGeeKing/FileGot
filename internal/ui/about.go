@@ -20,6 +20,10 @@ func ShowAbout(a fyne.App, parent fyne.Window) {
 	logo.SetMinSize(fyne.NewSize(150, 90))
 	logo.FillMode = canvas.ImageFillContain
 
+	tvmazeURL, _ := url.Parse("https://www.tvmaze.com")
+	licenseURL, _ := url.Parse("https://creativecommons.org/licenses/by-sa/4.0/")
+	tvmazeNotice := widget.NewLabel("TV data selected from TVmaze is provided by TVmaze.com and licensed under CC BY-SA 4.0.")
+	tvmazeNotice.Wrapping = fyne.TextWrapWord
 	tmdbURL, _ := url.Parse("https://www.themoviedb.org")
 	notice := widget.NewLabel("This product uses the TMDB API but is not endorsed or certified by TMDB.")
 	notice.Wrapping = fyne.TextWrapWord
@@ -29,6 +33,11 @@ func ShowAbout(a fyne.App, parent fyne.Window) {
 		logo,
 		notice,
 		widget.NewHyperlink("The Movie Database", tmdbURL),
+		tvmazeNotice,
+		container.NewHBox(
+			widget.NewHyperlink("TVmaze", tvmazeURL),
+			widget.NewHyperlink("CC BY-SA 4.0", licenseURL),
+		),
 	)
 	dialog.NewCustom("About FileGot", "Close", content, parent).Show()
 }

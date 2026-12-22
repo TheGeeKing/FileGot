@@ -47,7 +47,10 @@ func (application *Application) organizeOperations() (operations []rename.Operat
 			filepath.Base(file.Path) == file.Proposed {
 			continue
 		}
-		operations = append(operations, rename.Operation{From: file.Path, To: destination, Root: filepath.Clean(root)})
+		operations = append(operations, rename.Operation{
+			From: file.Path, To: destination, Root: filepath.Clean(root),
+			Provider: file.Candidate.Provider.Key(), ProviderID: file.Candidate.ID,
+		})
 	}
 	return operations, skipped, nil
 }
