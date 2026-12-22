@@ -1385,7 +1385,7 @@ func (application *Application) unpairExpected(index int) error {
 		return err
 	}
 	application.files[index] = media.File{
-		Path: paired.Path, Parsed: paired.Parsed, Status: media.Unmatched, Message: "not paired",
+		Path: paired.Path, Parsed: paired.PairedFrom, Status: media.Unmatched, Message: "not paired",
 	}
 	application.files = append(application.files, expected)
 	return nil
@@ -1402,6 +1402,7 @@ func unpairedExpected(file media.File, options settings.Settings) (media.File, e
 		Kind: media.Episode, Query: file.Candidate.Title, Year: file.Candidate.SeriesYear,
 		Season: file.Candidate.Season, Episode: file.Candidate.Episode,
 	}
+	file.PairedFrom = media.Parsed{}
 	file.Proposed = proposed
 	file.Status = media.Expected
 	file.Message = "waiting for a local file"
@@ -1424,7 +1425,11 @@ func pairEpisode(local, expected media.File, options settings.Settings) (media.F
 	}
 	expected.Path = local.Path
 	expected.Imported = true
-	expected.Parsed = local.Parsed
+	expected.PairedFrom = local.Parsed
+	if local.IsEpisodePairing() {
+		expected.PairedFrom = local.PairedFrom
+	}
+	expected.Parsed = expected.PairedFrom
 	expected.Parsed.Season = expected.Candidate.Season
 	expected.Parsed.Episode = expected.Candidate.Episode
 	expected.Proposed = proposed

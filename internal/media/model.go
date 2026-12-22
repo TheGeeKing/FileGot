@@ -73,6 +73,9 @@ type File struct {
 	Message         string
 	Technical       mediainfo.Metadata
 	MetadataPending bool
+	// PairedFrom is the identity a paired local file had before pairing, so
+	// that removing the pairing can restore it.
+	PairedFrom Parsed
 }
 
 func (file File) IsExpectedEpisode() bool {
