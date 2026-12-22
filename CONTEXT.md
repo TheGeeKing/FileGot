@@ -9,8 +9,12 @@ The metadata source, TMDB or TVmaze, that series and episodes are explicitly sel
 _Avoid_: Backend, data source
 
 **Provider ID**:
-The number a metadata provider gives a title. It identifies a title only together with that provider: equal numbers from two providers are unrelated, and FileGot never translates one into another.
+The number a metadata provider gives a title. It identifies a title only together with that provider: equal numbers from two providers are unrelated.
 _Avoid_: TMDB ID (for a match of another provider)
+
+**ID link**:
+The lookup that finds a show at the selected TV provider from another database's ID in a file's path, through the IMDb or TheTVDB ID both know. It is the only use of one provider's ID with another. A failed link leads to a title search at the selected provider.
+_Avoid_: Fallback, ID translation
 
 **Expected episode**:
 An episode imported from a metadata provider with a proposed name but not yet associated with a local video file. It exists only in the current FileGot session.

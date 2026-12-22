@@ -32,16 +32,21 @@ default) or [TVmaze](https://www.tvmaze.com), which needs no account or token.
 Matching and **Import Show** both use it, and **Review** can switch it for one
 search. Movies always use TMDB.
 
-- FileGot never falls back to the other provider, merges their results, or
-  converts an ID. A match and a choice made in Review keep their own provider.
-- A `{tmdb-…}`, `{tvdb-…}` or `{imdb-…}` marker in a path needs TMDB, and
-  `{tvmaze-…}` needs TVmaze. With the other provider selected, the file shows an
-  error until the provider is changed or the show is chosen in Review.
+- FileGot never falls back to the other provider or merges their results. A match
+  and a choice made in Review keep their own provider.
+- A marker such as `{tmdb-1396}`, `{tvdb-81189}`, `{imdb-tt0903747}` or
+  `{tvmaze-169}` in a path identifies the show. With TVmaze selected, IMDb and
+  TheTVDB IDs are looked up there, and a TMDB ID through the IMDb and TheTVDB IDs
+  that TMDB lists, which needs the token. With TMDB selected, a TVmaze ID is
+  linked the same way. The match always belongs to the selected provider.
+- If such a link leads nowhere or its lookup fails, the show is searched by title
+  under the usual rules.
 - `{provider}` (`tmdb` or `tvmaze`) and `{provider_id}` work in both naming modes
-  for every match. `{tmdb_id}` and `{tmdbid}`, and so the ID-safe preset, give an
-  error for a TVmaze match.
-- TVmaze has no translations, does not number specials, and supplies no credits
-  or content rating for embedded metadata.
+  for every match. `{tmdb_id}` and `{tmdbid}` give an error for a TVmaze match.
+- TVmaze has no translations and does not number specials.
+- For now, embedded metadata of a TVmaze match leaves the actors, directors,
+  writers, content rating and TMDB ID empty. TVmaze does list cast and crew, but
+  loading them would take more requests from its rate limit.
 
 ## Build
 

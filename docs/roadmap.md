@@ -58,8 +58,10 @@ the selected next issue into the ready queue.
 - The TV provider interface was introduced by #9 (`matcher.TVProvider`), with
   TMDB and TVmaze as its two implementations. The movie interface is introduced by #10.
 - Providers remain explicit selections. FileGot does not silently merge or
-  fall back across metadata sources. IDs always carry their provider, and an ID
-  in a path that the selected provider does not know is an error.
+  fall back across metadata sources. IDs always carry their provider.
+- One exception, decided after #9 was written, overrides its rule against
+  translating IDs: an ID in a file's path may find the show at the selected
+  provider through a shared IMDb or TheTVDB ID, else the title is searched.
 - Existing simple naming patterns remain the default. Advanced templates are
   constrained `text/template` expressions with no I/O or arbitrary code.
 - The visual naming editor compiles into the advanced template engine rather
