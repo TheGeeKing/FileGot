@@ -1697,7 +1697,7 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 		pipeline string
 	}
 	var parts []part
-	var fields []string
+	var available []string
 	start := 0
 	for index := 0; index < len(value); {
 		if value[index] != '$' {
@@ -1725,7 +1725,7 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 				return "", fmt.Errorf("binding %s is not available for %s names", name, kind)
 			}
 			parts = append(parts, part{field: binding.field})
-			fields = appendUnique(fields, binding.field)
+			available = appendUnique(available, availabilityCheck(binding))
 			start = index
 			continue
 		}
@@ -1744,12 +1744,16 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("invalid interpolation expression")
 		}
-		field, _, pipeline, _, _, err := compileFileBotNode(kind, node)
+		field, name, pipeline, _, allowsMissing, err := compileFileBotNode(kind, node)
 		if err != nil {
 			return "", err
 		}
 		parts = append(parts, part{field: field, pipeline: pipeline})
-		fields = appendUnique(fields, field)
+		check := "." + field
+		if binding, ok := fileBotBindingByName(kind, name); ok && !allowsMissing {
+			check = availabilityCheck(binding)
+		}
+		available = appendUnique(available, check)
 		start = index
 	}
 	if start < len(value) {
@@ -1757,17 +1761,10 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 	}
 
 	var compiled strings.Builder
-	if len(fields) == 1 {
-		compiled.WriteString("{{if .")
-		compiled.WriteString(fields[0])
-		compiled.WriteString("}}")
-	} else if len(fields) > 1 {
-		compiled.WriteString("{{if and")
-		for _, field := range fields {
-			compiled.WriteString(" .")
-			compiled.WriteString(field)
-		}
-		compiled.WriteString("}}")
+	if len(available) == 1 {
+		compiled.WriteString("{{if " + available[0] + "}}")
+	} else if len(available) > 1 {
+		compiled.WriteString("{{if and " + strings.Join(available, " ") + "}}")
 	}
 	for _, current := range parts {
 		if current.field != "" {
@@ -1779,10 +1776,19 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 			writeTemplateLiteral(&compiled, current.value)
 		}
 	}
-	if len(fields) > 0 {
+	if len(available) > 0 {
 		compiled.WriteString("{{end}}")
 	}
 	return compiled.String(), nil
+}
+
+// availabilityCheck returns the template operand that is empty when the binding
+// has no value. Keyed bindings share one map, so only their own entry counts.
+func availabilityCheck(binding fileBotBinding) string {
+	if binding.key == "" {
+		return "." + binding.field
+	}
+	return "(." + binding.field + " | property " + strconv.Quote(binding.key) + ")"
 }
 
 func interpolationExpressionEnd(value string, end int) int {
