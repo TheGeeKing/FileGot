@@ -1612,13 +1612,19 @@ func (application *Application) reviewSelected() {
 			return
 		}
 		selectedCandidate := candidates[selected]
+		// A match that ended since Review opened may have moved the file.
+		index := application.fileIndex(file.Path)
+		if index < 0 {
+			message.SetText("This file is no longer in the list.")
+			return
+		}
 		input := append([]media.File(nil), application.files...)
 		indices := []int{index}
 		if selectedCandidate.Kind == media.Episode && file.Parsed.Kind == media.Episode {
 			indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
 		}
 		message.SetText("Loading metadata…")
-		go func() {
+		application.tasks.Go(func() {
 			engine := matcher.New(application.tmdbClient(options.TMDBToken))
 			resolved := engine.ResolveGroup(reviewCtx, input, indices, selectedCandidate, options)
 			application.markMetadataPending(resolved)
@@ -1626,19 +1632,21 @@ func (application *Application) reviewSelected() {
 				if reviewCtx.Err() != nil {
 					return
 				}
-				for _, member := range indices {
-					if member >= len(application.files) || application.files[member].Path != input[member].Path {
-						return
-					}
-				}
-				for _, member := range indices {
-					application.files[member] = resolved[member]
-				}
 				reviewDialog.Hide()
-				application.setStatus(fmt.Sprintf("Match applied to %d file(s).", len(indices)))
-				application.refresh()
+				// The results of a running match would replace the choice.
+				application.whenIdle(func() {
+					applied := 0
+					for _, member := range indices {
+						if current := application.fileIndex(resolved[member].Path); current >= 0 {
+							application.files[current] = resolved[member]
+							applied++
+						}
+					}
+					application.setStatus(fmt.Sprintf("Match applied to %d file(s).", applied))
+					application.refresh()
+				})
 			})
-		}()
+		})
 	})
 	setEnabled(selectButton, len(candidates) > 0)
 	buttons := []fyne.CanvasObject{selectButton}
@@ -1735,6 +1743,10 @@ func (application *Application) reviewSelected() {
 	reviewDialog.SetOnClosed(cancelReview)
 	reviewDialog.Resize(fyne.NewSize(700, 500))
 	reviewDialog.Show()
+}
+
+func (application *Application) fileIndex(path string) int {
+	return slices.IndexFunc(application.files, func(file media.File) bool { return file.Path == path })
 }
 
 func (application *Application) alignmentSelection() []int {

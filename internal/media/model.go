@@ -62,9 +62,16 @@ type Candidate struct {
 	Actors               []string
 }
 
+// TitleID identifies a TMDB movie or series.
+type TitleID struct {
+	ID   int
+	Kind Kind
+}
+
 type File struct {
 	Path            string
 	Imported        bool
+	Reviewed        TitleID // chosen in Review, if any; Match must keep it
 	Parsed          Parsed
 	Candidate       Candidate
 	Candidates      []Candidate
