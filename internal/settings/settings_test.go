@@ -2,6 +2,7 @@ package settings
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
@@ -87,5 +88,44 @@ func TestAdvancedNamingValidationAndRendering(t *testing.T) {
 	value.MovieTemplate = `{n.unknown()}`
 	if err := store.Validate(value); err == nil {
 		t.Fatal("unsupported template action should fail validation")
+	}
+}
+
+func TestTVProviderIsSaved(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+	store := NewStore(app.Preferences())
+	if got := store.Load().TVProvider; got != media.ProviderTMDB {
+		t.Fatalf("default TV provider = %q, want TMDB", got.Label())
+	}
+
+	value := Defaults()
+	value.TMDBToken = "token"
+	value.TVProvider = media.ProviderTVmaze
+	if err := store.Save(value); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Load().TVProvider; got != media.ProviderTVmaze {
+		t.Fatalf("saved TV provider = %q, want TVmaze", got.Label())
+	}
+
+	// A provider only a newer version knows is refused, not replaced by TMDB.
+	app.Preferences().SetString("tv.provider", "other")
+	if err := store.Validate(store.Load()); err == nil || !strings.Contains(err.Error(), "other") {
+		t.Fatalf("unknown provider error = %v", err)
+	}
+}
+
+func TestTokenIsOnlyRequiredForTMDBSeries(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+	store := NewStore(app.Preferences())
+	value := Defaults()
+	if err := store.Validate(value); err == nil {
+		t.Error("TMDB is accepted without a token")
+	}
+	value.TVProvider = media.ProviderTVmaze
+	if err := store.Validate(value); err != nil {
+		t.Errorf("TVmaze needs a TMDB token: %v", err)
 	}
 }
