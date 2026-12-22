@@ -2313,6 +2313,9 @@ func filesAfterSuccessfulRename(
 			continue
 		}
 		file.Path = destination
+		if file.IsEpisodePairing() {
+			file.PairedFrom = media.Parse(destination)
+		}
 		file.Proposed = filepath.Base(destination)
 		file.Status = media.Ready
 		file.Message = fmt.Sprintf("%s: %v", metadataWriteFailedPrefix, failure)
