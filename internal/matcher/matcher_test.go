@@ -640,3 +640,28 @@ func TestMatchKeepsDifferentShowsInOneFolderApart(t *testing.T) {
 		t.Errorf("unknown show = %s with %d candidates, want unmatched", got[3].Status, len(got[3].Candidates))
 	}
 }
+
+func TestMatchKeepsShowsInFoldersNamedAfterAReleaseTagApart(t *testing.T) {
+	server := sharedFolderServer(t)
+	options := settings.Defaults()
+	options.TMDBToken = "token"
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	var files []media.File
+	for _, path := range []string{
+		filepath.Join("Breaking Bad", "Multi", "S01E01.mkv"),
+		filepath.Join("The Office", "Multi", "S01E02.mkv"),
+	} {
+		files = append(files, media.File{Path: path, Parsed: media.Parse(path)})
+	}
+
+	got := engine.Match(context.Background(), files, options)
+
+	for index, want := range []string{
+		"Breaking Bad - S01E01 - Pilot.mkv",
+		"The Office - S01E02 - Diversity Day.mkv",
+	} {
+		if got[index].Status != media.Ready || got[index].Proposed != want {
+			t.Errorf("%s = %s %q, want %q", got[index].Path, got[index].Status, got[index].Proposed, want)
+		}
+	}
+}

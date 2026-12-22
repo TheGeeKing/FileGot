@@ -156,13 +156,25 @@ func ParentHints(path string) []Parsed {
 			break
 		}
 		name := cleanTitle(filepath.Base(parent))
-		if name != "" && !seasonFolderPattern.MatchString(name) {
+		if folder := trimAmbiguousTag(name); folder != "" && !seasonFolderPattern.MatchString(folder) {
 			query, year := titleAndYear(name)
 			hints = append(hints, Parsed{Kind: Episode, Query: query, Year: year})
 		}
 		parent = filepath.Dir(parent)
 	}
 	return hints
+}
+
+// trimAmbiguousTag drops a last word such as Multi or Web, so that a folder
+// named only Multi, or Season 1 Web, is not taken for a show.
+func trimAmbiguousTag(name string) string {
+	words := strings.Fields(name)
+	if last := len(words) - 1; last >= 0 {
+		if _, found := ambiguousTags[strings.ToLower(words[last])]; found {
+			words = words[:last]
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func parentFallback(path, query string, year int) (string, int) {

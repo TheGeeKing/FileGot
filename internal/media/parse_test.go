@@ -57,6 +57,29 @@ func TestParseStripsReleaseTagsThatAreAlsoTitleWords(t *testing.T) {
 	}
 }
 
+func TestParseSkipsFoldersNamedAfterAReleaseTag(t *testing.T) {
+	tests := []struct {
+		path  string
+		query string
+		year  int
+	}{
+		{path: "Breaking Bad/Multi/S01E01.mkv", query: "Breaking Bad"},
+		{path: "Breaking Bad/dual/S01E01E02.mkv", query: "Breaking Bad"},
+		{path: "Breaking Bad/Web/66.mkv", query: "Breaking Bad"},
+		{path: "Breaking Bad/Season 1 Web/S01E01.mkv", query: "Breaking Bad"},
+		{path: "Dual (2022)/S01E01.mkv", query: "Dual", year: 2022},
+		{path: "The Dark Web/S01E01.mkv", query: "The Dark Web"},
+	}
+	for _, test := range tests {
+		t.Run(test.path, func(t *testing.T) {
+			checkTitle(t, test.path, test.query, test.year)
+			if hints := ParentHints(test.path); len(hints) != 1 || hints[0].Query != test.query {
+				t.Errorf("ParentHints(%q) = %#v, want only %q", test.path, hints, test.query)
+			}
+		})
+	}
+}
+
 func checkTitle(t *testing.T, path, query string, year int) {
 	t.Helper()
 	if got := Parse(path); got.Query != query || got.Year != year {
