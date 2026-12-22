@@ -17,7 +17,10 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
 )
 
-var nonAlphanumeric = regexp.MustCompile(`[^\pL\pN]+`)
+var (
+	nonAlphanumeric = regexp.MustCompile(`[^\pL\pN]+`)
+	seasonFolder    = regexp.MustCompile(`^(?:s|season|saison) ?\d+$`)
+)
 
 type Matcher struct {
 	client *tmdb.Client
@@ -99,7 +102,7 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 				candidates, selected, matchedParsed, automatic, err := matcher.searchEpisodeGroup(ctx, files, titled, options, semaphore)
 				if automatic {
 					var members []int
-					members, others = splitByCandidate(files, indices, titled[0], selected)
+					members, others = splitByCandidate(files, indices, titled[0], selected, seasonFolderHints)
 					for _, index := range members {
 						files[index].Parsed.Query = matchedParsed.Query
 						files[index].Parsed.Year = matchedParsed.Year
@@ -252,7 +255,7 @@ func (matcher *Matcher) ResolveGroup(
 // also applies to: those with the same title, and those whose own title or
 // folder names the candidate.
 func EpisodeGroupIndices(files []media.File, selected int, candidate media.Candidate) []int {
-	members, _ := splitByCandidate(files, relatedEpisodeIndices(files, selected), selected, candidate)
+	members, _ := splitByCandidate(files, relatedEpisodeIndices(files, selected), selected, candidate, media.ParentHints)
 	return members
 }
 
@@ -270,13 +273,20 @@ func splitByTitle(files []media.File, indices []int) (titled, others []int) {
 }
 
 // splitByCandidate separates the files that are episodes of candidate, given
-// that selected is one.
-func splitByCandidate(files []media.File, indices []int, selected int, candidate media.Candidate) (members, others []int) {
+// that selected is one. folderHints returns the folder titles that may claim a
+// file whatever its own title is.
+func splitByCandidate(
+	files []media.File,
+	indices []int,
+	selected int,
+	candidate media.Candidate,
+	folderHints func(path string) []media.Parsed,
+) (members, others []int) {
 	named := make(map[int]bool)
 	titles := make(map[string]bool)
 	for _, index := range indices {
 		named[index] = index == selected || slices.ContainsFunc(
-			append(media.ParentHints(files[index].Path), files[index].Parsed),
+			append(folderHints(files[index].Path), files[index].Parsed),
 			func(parsed media.Parsed) bool { return candidateMatches(parsed, candidate) },
 		)
 		if named[index] {
@@ -337,8 +347,8 @@ func (matcher *Matcher) searchEpisodeGroup(
 	var candidates []media.Candidate
 	var lastErr error
 	for _, index := range indices {
-		hints := append(media.ParentHints(files[index].Path), files[index].Parsed)
-		for _, parsed := range hints {
+		folders := media.ParentHints(files[index].Path)
+		for position, parsed := range append(folders, files[index].Parsed) {
 			parsed.Kind = media.Episode
 			parsed.Season = files[index].Parsed.Season
 			parsed.Episode = files[index].Parsed.Episode
@@ -357,7 +367,8 @@ func (matcher *Matcher) searchEpisodeGroup(
 			if lastErr != nil {
 				continue
 			}
-			if selected, automatic := automaticCandidate(parsed, found); automatic {
+			if selected, automatic := automaticCandidate(parsed, found); automatic &&
+				(position == len(folders) || !matcher.filenameDisagrees(ctx, files[index], parsed, selected, options, semaphore)) {
 				return found, selected, parsed, true, nil
 			}
 			for _, candidate := range found {
@@ -369,6 +380,46 @@ func (matcher *Matcher) searchEpisodeGroup(
 		}
 	}
 	return candidates, media.Candidate{}, media.Parsed{}, false, lastErr
+}
+
+// seasonFolderHints returns the folder titles of a file in a season folder. That
+// layout marks a show folder, so its title is trusted over the filename's.
+func seasonFolderHints(path string) []media.Parsed {
+	if !seasonFolder.MatchString(normalize(filepath.Base(filepath.Dir(path)))) {
+		return nil
+	}
+	return media.ParentHints(path)
+}
+
+// filenameDisagrees reports whether the filename's own title points to a show
+// other than selected, which was found from the title of a folder.
+func (matcher *Matcher) filenameDisagrees(
+	ctx context.Context,
+	file media.File,
+	folder media.Parsed,
+	selected media.Candidate,
+	options settings.Settings,
+	semaphore chan struct{},
+) bool {
+	own := file.Parsed
+	sameTitle := normalize(own.Query) == normalize(folder.Query) && (own.Year == 0 || own.Year == folder.Year)
+	if normalize(own.Query) == "" || sameTitle || len(seasonFolderHints(file.Path)) > 0 {
+		return false
+	}
+	var found []media.Candidate
+	var err error
+	withLimit(ctx, semaphore, func() {
+		found, err = matcher.Search(ctx, own, options)
+	})
+	if err != nil {
+		return true
+	}
+	if exact, automatic := automaticCandidate(own, found); automatic {
+		return exact.ID != selected.ID
+	}
+	return len(found) > 0 && !slices.ContainsFunc(found, func(candidate media.Candidate) bool {
+		return candidate.ID == selected.ID
+	})
 }
 
 func episodeKeys(file media.File) map[string]struct{} {

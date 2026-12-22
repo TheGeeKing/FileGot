@@ -640,3 +640,72 @@ func TestMatchKeepsDifferentShowsInOneFolderApart(t *testing.T) {
 		t.Errorf("unknown show = %s with %d candidates, want unmatched", got[3].Status, len(got[3].Candidates))
 	}
 }
+
+func TestMatchDoesNotLetAFolderOverrideTheFilenameTitle(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		body := `{"results":[]}`
+		switch request.URL.Path {
+		case "/search/tv":
+			switch request.URL.Query().Get("query") {
+			case "Downloads":
+				body = `{"results":[{"id":1,"name":"Downloads"}]}`
+			case "Breaking Bad":
+				body = `{"results":[{"id":2,"name":"Breaking Bad"}]}`
+			case "Office US":
+				body = `{"results":[{"id":3,"name":"The Office"}]}`
+			case "Bad":
+				body = `{"results":[{"id":4,"name":"Bad Show"},{"id":2,"name":"Breaking Bad"}]}`
+			}
+		case "/tv/1/season/1", "/tv/2/season/1", "/tv/3/season/1":
+			body = `{"episodes":[{"name":"Pilot","season_number":1,"episode_number":1}]}`
+		default:
+			http.NotFound(writer, request)
+			return
+		}
+		_, _ = writer.Write([]byte(body))
+	}))
+	defer server.Close()
+	options := settings.Defaults()
+	options.TMDBToken = "token"
+
+	type result struct {
+		path     string
+		status   media.Status
+		proposed string
+	}
+	for name, want := range map[string][]result{
+		"filename names another show": {
+			{filepath.Join("Downloads", "Breaking.Bad.S01E01.mkv"), media.Ready, "Breaking Bad - S01E01 - Pilot.mkv"},
+		},
+		"filename only resembles another show": {
+			{filepath.Join("Downloads", "Office.US.S01E01.mkv"), media.Review, ""},
+		},
+		"filename without results uses the folder": {
+			{filepath.Join("Breaking Bad", "xyz.S01E01.mkv"), media.Ready, "Breaking Bad - S01E01 - Pilot.mkv"},
+		},
+		"filename results include the folder's show": {
+			{filepath.Join("Breaking Bad", "Bad.S01E01.mkv"), media.Ready, "Breaking Bad - S01E01 - Pilot.mkv"},
+		},
+		"folder match does not spread to another show": {
+			{filepath.Join("Downloads", "Downloads.S01E01.mkv"), media.Ready, "Downloads - S01E01 - Pilot.mkv"},
+			{filepath.Join("Downloads", "Breaking.Bad.S01E01.mkv"), media.Ready, "Breaking Bad - S01E01 - Pilot.mkv"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+			var files []media.File
+			for _, file := range want {
+				files = append(files, media.File{Path: file.path, Parsed: media.Parse(file.path)})
+			}
+			for index, got := range engine.Match(context.Background(), files, options) {
+				if got.Status != want[index].status || got.Proposed != want[index].proposed {
+					t.Errorf("%s = %s %q (%s), want %s %q", got.Path, got.Status, got.Proposed, got.Message, want[index].status, want[index].proposed)
+				}
+				if got.Status == media.Review && len(got.Candidates) != 2 {
+					t.Errorf("%s has %d candidates, want the folder's and the filename's", got.Path, len(got.Candidates))
+				}
+			}
+		})
+	}
+}
