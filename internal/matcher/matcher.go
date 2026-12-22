@@ -221,7 +221,7 @@ func (matcher *Matcher) Lookup(
 			return media.Candidate{}, err
 		}
 		result, err := provider.ShowDetails(ctx, id, options.Language)
-		return showCandidate(provider.Provider(), result, parsed, options), err
+		return showCandidate(result, parsed, options), err
 	default:
 		return media.Candidate{}, fmt.Errorf("unsupported media kind %q", parsed.Kind)
 	}
@@ -259,7 +259,7 @@ func (matcher *Matcher) LookupIdentifier(
 		return movieCandidate(movies[0], options), nil
 	}
 	if parsed.Kind == media.Episode && len(shows) > 0 {
-		return showCandidate(media.ProviderTMDB, shows[0], parsed, options), nil
+		return showCandidate(shows[0], parsed, options), nil
 	}
 	return media.Candidate{}, fmt.Errorf("%s ID %s has no matching %s", identifier.Source, identifier.Value, parsed.Kind)
 }
@@ -273,11 +273,10 @@ func movieCandidate(result tmdb.Movie, options settings.Settings) media.Candidat
 	}
 }
 
-func showCandidate(
-	provider media.Provider, result tv.Show, parsed media.Parsed, options settings.Settings,
-) media.Candidate {
+func showCandidate(result tv.Show, parsed media.Parsed, options settings.Settings) media.Candidate {
 	return media.Candidate{
-		Provider: provider, ID: result.ID, Kind: media.Episode, Title: chooseTitle(result.Name, result.OriginalName, options.PreferOriginalTitle),
+		Provider: result.Provider,
+		ID:       result.ID, Kind: media.Episode, Title: chooseTitle(result.Name, result.OriginalName, options.PreferOriginalTitle),
 		OriginalTitle: result.OriginalName, SeriesYear: dateYear(result.FirstAirDate),
 		PosterPath: result.PosterPath, Overview: result.Overview,
 		Season: parsed.Season, Episode: parsed.Episode,

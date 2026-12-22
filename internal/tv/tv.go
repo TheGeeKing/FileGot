@@ -1,13 +1,17 @@
 // Package tv holds the series metadata that every TV provider returns.
 package tv
 
+import "github.com/TheGeeKing/FileGot/internal/media"
+
 // Show is a series. The JSON names are those of TMDB, whose client decodes into
 // these types directly; other clients convert their own responses.
 type Show struct {
-	ID           int    `json:"id"`
-	Name         string `json:"name"`
-	OriginalName string `json:"original_name"`
-	FirstAirDate string `json:"first_air_date"`
+	// Provider is the source of ID.
+	Provider     media.Provider `json:"-"`
+	ID           int            `json:"id"`
+	Name         string         `json:"name"`
+	OriginalName string         `json:"original_name"`
+	FirstAirDate string         `json:"first_air_date"`
 	// PosterPath is a path below the TMDB image server, or a complete URL.
 	PosterPath       string  `json:"poster_path"`
 	Overview         string  `json:"overview"`

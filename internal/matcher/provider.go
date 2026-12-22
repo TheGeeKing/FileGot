@@ -46,7 +46,7 @@ func searchShows(
 	}
 	candidates := make([]media.Candidate, 0, len(results))
 	for _, result := range results {
-		candidates = append(candidates, showCandidate(provider.Provider(), result, parsed, options))
+		candidates = append(candidates, showCandidate(result, parsed, options))
 	}
 	if source, ok := provider.(aliasSource); ok {
 		addAliases(ctx, source, parsed, candidates)

@@ -109,7 +109,7 @@ type episodeResponse struct {
 func (response showResponse) show() tv.Show {
 	show := tv.Show{
 		// TVmaze has one name for a show and no translations.
-		ID: response.ID, Name: response.Name, OriginalName: response.Name,
+		Provider: media.ProviderTVmaze, ID: response.ID, Name: response.Name, OriginalName: response.Name,
 		FirstAirDate: response.Premiered, PosterPath: response.Image.Medium,
 		Overview: plainText(response.Summary),
 	}

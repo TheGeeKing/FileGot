@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/TheGeeKing/FileGot/internal/media"
 	"github.com/TheGeeKing/FileGot/internal/tv"
 )
 
@@ -55,11 +56,11 @@ func TestSearchConvertsShows(t *testing.T) {
 	}
 	want := []tv.Show{
 		{
-			ID: 180, Name: "Firefly", OriginalName: "Firefly", FirstAirDate: "2002-09-20",
+			Provider: media.ProviderTVmaze, ID: 180, Name: "Firefly", OriginalName: "Firefly", FirstAirDate: "2002-09-20",
 			PosterPath: "https://static.tvmaze.com/m/2600.jpg", Overview: "A renegade crew & a ship.",
 			Genres: []tv.Genre{{Name: "Drama"}, {Name: "Science-Fiction"}},
 		},
-		{ID: 41101, Name: "Firefly Lane", OriginalName: "Firefly Lane"},
+		{Provider: media.ProviderTVmaze, ID: 41101, Name: "Firefly Lane", OriginalName: "Firefly Lane"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("shows = %#v\nwant %#v", got, want)
