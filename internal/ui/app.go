@@ -414,6 +414,9 @@ func (application *Application) fileColumnText(file media.File, column int) stri
 	case 1:
 		return application.statusText(file)
 	default:
+		if file.IsExpectedEpisode() && file.Proposed == "" {
+			return "Name completed after pairing"
+		}
 		return file.Proposed
 	}
 }
@@ -895,6 +898,10 @@ func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.E
 			EpisodeTitle: episode.Name, OriginalEpisodeTitle: episode.OriginalName,
 			EpisodeTMDBID: episode.ID, AirDate: episode.AirDate, Overview: episode.Overview,
 			PosterPath: show.PosterPath, OriginalLanguage: show.OriginalLanguage,
+			ShowEpisode: chooseShowEpisode(
+				episode.ShowEpisode,
+				showEpisodes[episodePositionKey(episode.SeasonNumber, episode.EpisodeNumber)],
+			),
 		}
 		if options.PreferOriginalTitle && episode.OriginalName != "" {
 			candidate.EpisodeTitle = episode.OriginalName
@@ -906,7 +913,7 @@ func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.E
 		if _, duplicate := existing[key]; duplicate {
 			continue
 		}
-		proposed, err := options.FormatName("", candidate)
+		proposed, err := expectedName(candidate, options)
 		if err != nil {
 			return 0, err
 		}
@@ -916,10 +923,7 @@ func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.E
 			Parsed: media.Parsed{
 				Kind: media.Episode, Query: cmp.Or(show.Name, title), Year: candidate.SeriesYear,
 				Season: candidate.Season, Episode: candidate.Episode,
-				ShowEpisode: chooseShowEpisode(
-					episode.ShowEpisode,
-					showEpisodes[episodePositionKey(candidate.Season, candidate.Episode)],
-				),
+				ShowEpisode: candidate.ShowEpisode,
 			},
 			Candidate: candidate, Proposed: proposed, Status: media.Expected,
 			Message: "waiting for a local file",
@@ -1393,14 +1397,27 @@ func (application *Application) unpairExpected(index int) error {
 		return err
 	}
 	application.files[index] = media.File{
-		Path: paired.Path, Parsed: paired.Parsed, Status: media.Unmatched, Message: "not paired",
+		Path: paired.Path, Parsed: paired.PairedFrom, Status: media.Unmatched, Message: "not paired",
 	}
 	application.files = append(application.files, expected)
 	return nil
 }
 
+// expectedName names an episode that has no local file yet. The name is empty
+// when the template only lacks the technical values that pairing will provide.
+func expectedName(candidate media.Candidate, options settings.Settings) (string, error) {
+	proposed, err := options.FormatName("", candidate)
+	if err == nil || options.NamingMode != settings.NamingAdvanced ||
+		!media.AdvancedTemplateUsesTechnicalMetadata(namingTemplate(options, candidate.Kind)) {
+		return proposed, err
+	}
+	// Example values tell missing technical data apart from other errors.
+	_, err = options.FormatNameWithMetadata("", candidate, media.ExampleTechnicalMetadata())
+	return "", err
+}
+
 func unpairedExpected(file media.File, options settings.Settings) (media.File, error) {
-	proposed, err := options.FormatName("", file.Candidate)
+	proposed, err := expectedName(file.Candidate, options)
 	if err != nil {
 		return media.File{}, err
 	}
@@ -1409,7 +1426,10 @@ func unpairedExpected(file media.File, options settings.Settings) (media.File, e
 	file.Parsed = media.Parsed{
 		Kind: media.Episode, Query: file.Candidate.Title, Year: file.Candidate.SeriesYear,
 		Season: file.Candidate.Season, Episode: file.Candidate.Episode,
+		ShowEpisode: file.Candidate.ShowEpisode,
 	}
+	file.Technical = mediainfo.Metadata{}
+	file.PairedFrom = media.Parsed{}
 	file.Proposed = proposed
 	file.Status = media.Expected
 	file.Message = "waiting for a local file"
@@ -1432,7 +1452,11 @@ func pairEpisode(local, expected media.File, options settings.Settings) (media.F
 	}
 	expected.Path = local.Path
 	expected.Imported = true
-	expected.Parsed = local.Parsed
+	expected.PairedFrom = local.Parsed
+	if local.IsEpisodePairing() {
+		expected.PairedFrom = local.PairedFrom
+	}
+	expected.Parsed = expected.PairedFrom
 	expected.Parsed.Season = expected.Candidate.Season
 	expected.Parsed.Episode = expected.Candidate.Episode
 	expected.Proposed = proposed
@@ -1571,6 +1595,8 @@ func (application *Application) reviewSelected() {
 	}
 	options := application.settings.Load()
 	candidates := reviewCandidates(file.Candidates)
+	// reviewed carries the episode numbers entered in the manual search to Resolve.
+	reviewed := file.Parsed
 	selected := -1
 	message := widget.NewLabel(fmt.Sprintf("Select the best match for %q.", file.Parsed.Query))
 	message.Wrapping = fyne.TextWrapWord
@@ -1620,33 +1646,48 @@ func (application *Application) reviewSelected() {
 			return
 		}
 		selectedCandidate := candidates[selected]
+		// A match that ended since Review opened may have moved the file.
+		index := application.fileIndex(file.Path)
+		if index < 0 {
+			message.SetText("This file is no longer in the list.")
+			return
+		}
 		input := append([]media.File(nil), application.files...)
 		indices := []int{index}
 		if selectedCandidate.Kind == media.Episode && file.Parsed.Kind == media.Episode {
 			indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
 		}
+		input[index].Parsed = reviewed
+		if selectedCandidate.Kind == media.Movie {
+			input[index].Parsed = media.Parsed{Kind: media.Movie, Query: file.Parsed.Query, Year: file.Parsed.Year}
+		}
 		message.SetText("Loading metadata…")
-		go func() {
+		application.tasks.Go(func() {
 			engine := matcher.New(application.tmdbClient(options.TMDBToken))
 			resolved := engine.ResolveGroup(reviewCtx, input, indices, selectedCandidate, options)
+			if resolved[index].Status != media.Ready {
+				resolved[index].Parsed = file.Parsed
+			}
 			application.markMetadataPending(resolved)
 			fyne.Do(func() {
 				if reviewCtx.Err() != nil {
 					return
 				}
-				for _, member := range indices {
-					if member >= len(application.files) || application.files[member].Path != input[member].Path {
-						return
-					}
-				}
-				for _, member := range indices {
-					application.files[member] = resolved[member]
-				}
 				reviewDialog.Hide()
-				application.setStatus(fmt.Sprintf("Match applied to %d file(s).", len(indices)))
-				application.refresh()
+				// The results of a running match would replace the choice.
+				application.whenIdle(func() {
+					applied := 0
+					for _, member := range indices {
+						if current := application.fileIndex(resolved[member].Path); current >= 0 {
+							application.files[current] = resolved[member]
+							applied++
+						}
+					}
+					application.setStatus(fmt.Sprintf("Match applied to %d file(s).", applied))
+					application.refresh()
+				})
 			})
-		}()
+		})
 	})
 	setEnabled(selectButton, len(candidates) > 0)
 	buttons := []fyne.CanvasObject{selectButton}
@@ -1669,7 +1710,22 @@ func (application *Application) reviewSelected() {
 		yearEntry.SetText(optionalNumber(file.Parsed.Year))
 		idEntry := widget.NewEntry()
 		idEntry.SetPlaceHolder("Optional")
-		kindSelect := widget.NewSelect([]string{"Movie", "TV series"}, nil)
+		seasonEntry, episodeEntry := widget.NewEntry(), widget.NewEntry()
+		if file.Parsed.ShowEpisode > 0 {
+			episodeEntry.SetPlaceHolder(fmt.Sprintf("E%02d", file.Parsed.ShowEpisode))
+		} else if file.Parsed.Kind == media.Episode || file.Parsed.Episode > 0 {
+			seasonEntry.SetText(strconv.Itoa(file.Parsed.Season))
+			episodeEntry.SetText(episodeNumbers(file.Parsed))
+		}
+		kindSelect := widget.NewSelect([]string{"Movie", "TV series"}, func(kind string) {
+			for _, entry := range []*widget.Entry{seasonEntry, episodeEntry} {
+				if kind == "TV series" {
+					entry.Enable()
+				} else {
+					entry.Disable()
+				}
+			}
+		})
 		kindSelect.SetSelected("Movie")
 		if file.Parsed.Kind == media.Episode {
 			kindSelect.SetSelected("TV series")
@@ -1678,15 +1734,21 @@ func (application *Application) reviewSelected() {
 		searchButton := widget.NewButtonWithIcon("Search", theme.SearchIcon(), nil)
 		searchButton.OnTapped = func() {
 			parsed, tmdbID, err := manualSearchParsed(
-				titleEntry.Text, yearEntry.Text, kindSelect.Selected, idEntry.Text, file.Parsed,
+				titleEntry.Text, yearEntry.Text, kindSelect.Selected,
+				seasonEntry.Text, episodeEntry.Text, idEntry.Text, file.Parsed,
 			)
 			if err != nil {
 				message.SetText(err.Error())
 				return
 			}
+			reviewed = file.Parsed
+			if parsed.Kind == media.Episode {
+				reviewed = parsed
+				reviewed.Query, reviewed.Year = file.Parsed.Query, file.Parsed.Year
+			}
 			setEnabled(searchButton, false)
 			message.SetText("Searching TMDB…")
-			go func() {
+			application.tasks.Go(func() {
 				engine := matcher.New(application.tmdbClient(options.TMDBToken))
 				var found []media.Candidate
 				if tmdbID > 0 {
@@ -1720,14 +1782,16 @@ func (application *Application) reviewSelected() {
 					message.SetText(fmt.Sprintf("Found %d match(es). Choose one below.", len(candidates)))
 					candidateList.Select(0)
 				})
-			}()
+			})
 		}
 		searchControls = container.NewVBox(
 			widget.NewForm(widget.NewFormItem("Title", titleEntry)),
 			container.NewGridWithColumns(
-				3,
+				5,
 				container.NewVBox(widget.NewLabel("Year"), yearEntry),
 				container.NewVBox(widget.NewLabel("Type"), kindSelect),
+				container.NewVBox(widget.NewLabel("Season"), seasonEntry),
+				container.NewVBox(widget.NewLabel("Episode"), episodeEntry),
 				container.NewVBox(widget.NewLabel("TMDB ID"), idEntry),
 			),
 			container.NewCenter(searchButton),
@@ -1743,6 +1807,10 @@ func (application *Application) reviewSelected() {
 	reviewDialog.SetOnClosed(cancelReview)
 	reviewDialog.Resize(fyne.NewSize(700, 500))
 	reviewDialog.Show()
+}
+
+func (application *Application) fileIndex(path string) int {
+	return slices.IndexFunc(application.files, func(file media.File) bool { return file.Path == path })
 }
 
 func (application *Application) alignmentSelection() []int {
@@ -2316,6 +2384,9 @@ func filesAfterSuccessfulRename(
 			continue
 		}
 		file.Path = destination
+		if file.IsEpisodePairing() {
+			file.PairedFrom = media.Parse(destination)
+		}
 		file.Proposed = filepath.Base(destination)
 		file.Status = media.Ready
 		file.Message = fmt.Sprintf("%s: %v", metadataWriteFailedPrefix, failure)
@@ -2344,7 +2415,13 @@ func (application *Application) refreshProposedNames() error {
 			}
 			files[index].Technical = technical
 		}
-		proposed, err := options.FormatNameWithMetadata(file.Path, file.Candidate, file.Technical)
+		var proposed string
+		var err error
+		if file.Path == "" {
+			proposed, err = expectedName(file.Candidate, options)
+		} else {
+			proposed, err = options.FormatNameWithMetadata(file.Path, file.Candidate, files[index].Technical)
+		}
 		if err != nil {
 			files[index].Status = media.Error
 			files[index].Message = err.Error()
@@ -2665,20 +2742,24 @@ func reviewParsed(kind, query, year, season, episode string) (media.Parsed, erro
 	return parsed, nil
 }
 
-func manualSearchParsed(title, year, kind, id string, original media.Parsed) (media.Parsed, int, error) {
+func manualSearchParsed(
+	title, year, kind, season, episode, id string,
+	original media.Parsed,
+) (media.Parsed, int, error) {
 	parsed := media.Parsed{Query: strings.TrimSpace(title)}
+	var err error
 	switch kind {
 	case "Movie":
 		parsed.Kind = media.Movie
 	case "TV series":
-		parsed.Kind = media.Episode
-		parsed.Season = original.Season
-		parsed.Episode = original.Episode
+		if parsed, err = withEpisodeNumbers(original, season, episode); err != nil {
+			return parsed, 0, err
+		}
+		parsed.Query, parsed.Year = strings.TrimSpace(title), 0
 	default:
 		return parsed, 0, fmt.Errorf("type is required")
 	}
 	tmdbID := 0
-	var err error
 	if strings.TrimSpace(id) != "" {
 		if tmdbID, err = parseRequiredNumber("TMDB ID", id); err != nil || tmdbID == 0 {
 			return parsed, 0, fmt.Errorf("TMDB ID must be a positive number")
@@ -2692,6 +2773,41 @@ func manualSearchParsed(title, year, kind, id string, original media.Parsed) (me
 		return parsed, 0, err
 	}
 	return parsed, 0, nil
+}
+
+// withEpisodeNumbers returns original as an episode with the entered numbers.
+// Blank numbers keep a show-wide episode number, which Resolve converts.
+func withEpisodeNumbers(original media.Parsed, season, episode string) (media.Parsed, error) {
+	parsed := original
+	parsed.Kind = media.Episode
+	if original.ShowEpisode > 0 && strings.TrimSpace(season+episode) == "" {
+		return parsed, nil
+	}
+	var err error
+	if parsed.Season, err = parseRequiredNumber("season", season); err != nil {
+		return parsed, err
+	}
+	parsed.ShowEpisode = 0
+	if len(original.Episodes) > 0 && strings.TrimSpace(episode) == episodeNumbers(original) {
+		return parsed, nil
+	}
+	if parsed.Episode, err = parseRequiredNumber("episode", episode); err != nil || parsed.Episode == 0 {
+		return parsed, fmt.Errorf("episode must be a positive number")
+	}
+	parsed.Episodes, parsed.MultiEpisode = nil, false
+	return parsed, nil
+}
+
+// episodeNumbers formats the episodes of a file, such as "3" or "1+2".
+func episodeNumbers(parsed media.Parsed) string {
+	if len(parsed.Episodes) == 0 {
+		return optionalNumber(parsed.Episode)
+	}
+	numbers := make([]string, len(parsed.Episodes))
+	for index, number := range parsed.Episodes {
+		numbers[index] = strconv.Itoa(number)
+	}
+	return strings.Join(numbers, "+")
 }
 
 func reviewCandidates(candidates []media.Candidate) []media.Candidate {

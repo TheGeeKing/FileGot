@@ -3,6 +3,7 @@ package matcher
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -638,5 +639,291 @@ func TestMatchKeepsDifferentShowsInOneFolderApart(t *testing.T) {
 	}
 	if got[3].Status != media.Unmatched || len(got[3].Candidates) != 0 {
 		t.Errorf("unknown show = %s with %d candidates, want unmatched", got[3].Status, len(got[3].Candidates))
+	}
+}
+
+func TestMatchDoesNotLetAFolderOverrideTheFilenameTitle(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		body := `{"results":[]}`
+		switch request.URL.Path {
+		case "/search/tv":
+			switch request.URL.Query().Get("query") {
+			case "Downloads":
+				body = `{"results":[{"id":1,"name":"Downloads"}]}`
+			case "Breaking Bad":
+				body = `{"results":[{"id":2,"name":"Breaking Bad"}]}`
+			case "Office US":
+				body = `{"results":[{"id":3,"name":"The Office"}]}`
+			case "Bad":
+				body = `{"results":[{"id":4,"name":"Bad Show"},{"id":2,"name":"Breaking Bad"}]}`
+			}
+		case "/tv/1/season/1", "/tv/2/season/1", "/tv/3/season/1":
+			body = `{"episodes":[{"name":"Pilot","season_number":1,"episode_number":1}]}`
+		default:
+			http.NotFound(writer, request)
+			return
+		}
+		_, _ = writer.Write([]byte(body))
+	}))
+	defer server.Close()
+	options := settings.Defaults()
+	options.TMDBToken = "token"
+
+	type result struct {
+		path     string
+		status   media.Status
+		proposed string
+	}
+	for name, want := range map[string][]result{
+		"filename names another show": {
+			{filepath.Join("Downloads", "Breaking.Bad.S01E01.mkv"), media.Ready, "Breaking Bad - S01E01 - Pilot.mkv"},
+		},
+		"filename only resembles another show": {
+			{filepath.Join("Downloads", "Office.US.S01E01.mkv"), media.Review, ""},
+		},
+		"filename without results uses the folder": {
+			{filepath.Join("Breaking Bad", "xyz.S01E01.mkv"), media.Ready, "Breaking Bad - S01E01 - Pilot.mkv"},
+		},
+		"filename results include the folder's show": {
+			{filepath.Join("Breaking Bad", "Bad.S01E01.mkv"), media.Ready, "Breaking Bad - S01E01 - Pilot.mkv"},
+		},
+		"folder match does not spread to another show": {
+			{filepath.Join("Downloads", "Downloads.S01E01.mkv"), media.Ready, "Downloads - S01E01 - Pilot.mkv"},
+			{filepath.Join("Downloads", "Breaking.Bad.S01E01.mkv"), media.Ready, "Breaking Bad - S01E01 - Pilot.mkv"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+			var files []media.File
+			for _, file := range want {
+				files = append(files, media.File{Path: file.path, Parsed: media.Parse(file.path)})
+			}
+			for index, got := range engine.Match(context.Background(), files, options) {
+				if got.Status != want[index].status || got.Proposed != want[index].proposed {
+					t.Errorf("%s = %s %q (%s), want %s %q", got.Path, got.Status, got.Proposed, got.Message, want[index].status, want[index].proposed)
+				}
+				if got.Status == media.Review && len(got.Candidates) != 2 {
+					t.Errorf("%s has %d candidates, want the folder's and the filename's", got.Path, len(got.Candidates))
+				}
+			}
+		})
+	}
+}
+
+// showSearchEngine answers TV searches from results by query. Every show has an
+// episode 1 called Pilot in seasons 0 and 1.
+func showSearchEngine(t *testing.T, results map[string]string) *Matcher {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/search/tv" {
+			_, _ = writer.Write([]byte(`{"results":[` + results[request.URL.Query().Get("query")] + `]}`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{"seasons":[{"season_number":1,"episode_count":1}],"episodes":[{"name":"Pilot","episode_number":1}]}`))
+	}))
+	t.Cleanup(server.Close)
+	return New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+}
+
+func parsedFile(elements ...string) media.File {
+	path := filepath.Join(elements...)
+	return media.File{Path: path, Parsed: media.Parse(path)}
+}
+
+func TestMatchIgnoresASubfolderNameWhenTheFilenameHasNoTitle(t *testing.T) {
+	engine := showSearchEngine(t, map[string]string{
+		"Breaking Bad": `{"id":1,"name":"Breaking Bad"}`,
+		"Specials":     `{"id":2,"name":"The Specials"}`,
+		"Disc 1":       `{"id":3,"name":"Disc"}`,
+		"Staffel 1":    `{"id":4,"name":"Die Staffel"}`,
+	})
+	for _, file := range []media.File{
+		parsedFile("Breaking Bad", "Specials", "S00E01.mkv"),
+		parsedFile("Breaking Bad", "Disc 1", "S01E01.mkv"),
+		parsedFile("Breaking Bad", "Staffel 1", "S01E01.mkv"),
+		parsedFile("Breaking Bad", "Disc 1", "1.mkv"),
+	} {
+		got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
+		if got.Status != media.Ready || got.Candidate.ID != 1 {
+			t.Errorf("%s = %s %q (%s), want Breaking Bad", got.Path, got.Status, got.Proposed, got.Message)
+		}
+	}
+}
+
+func TestMatchTrustsTheShowFolderAboveATaggedSeasonFolder(t *testing.T) {
+	engine := showSearchEngine(t, map[string]string{
+		"Breaking Bad": `{"id":1,"name":"Breaking Bad"}`,
+		"Pilot":        `{"id":2,"name":"Pilot"}`,
+	})
+	for _, folder := range []string{"Season 1", "Season.01.1080p.BluRay", "Season 1 [1080p]", "S01 {x265}", "Season 1 Web"} {
+		file := parsedFile("Breaking Bad", folder, "Pilot.S01E01.mkv")
+		got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
+		if got.Status != media.Ready || got.Candidate.ID != 1 {
+			t.Errorf("%s = %s %q (%s), want Breaking Bad", got.Path, got.Status, got.Proposed, got.Message)
+		}
+	}
+}
+
+func TestReviewGroupKeepsReadyFilesWithAnotherTitle(t *testing.T) {
+	ready := func(file media.File) media.File {
+		file.Status = media.Ready
+		return file
+	}
+	reviewed := func(file media.File) media.File {
+		file.Reviewed = media.TitleID{ID: 9, Kind: media.Episode}
+		return ready(file)
+	}
+	downloads := media.Candidate{ID: 1, Kind: media.Episode, Title: "Downloads"}
+	show := media.Candidate{ID: 2, Kind: media.Episode, Title: "Show"}
+	for name, test := range map[string]struct {
+		files     []media.File
+		candidate media.Candidate
+		want      []int
+	}{
+		"ready file of another show": {
+			[]media.File{
+				parsedFile("Downloads", "Office.US.S01E01.mkv"),
+				ready(parsedFile("Downloads", "Breaking.Bad.S01E01.mkv")),
+			}, downloads, []int{0},
+		},
+		"ready file sharing its title with an unresolved one": {
+			[]media.File{
+				parsedFile("Downloads", "Office.US.S01E01.mkv"),
+				ready(parsedFile("Downloads", "Breaking.Bad.S01E01.mkv")),
+				parsedFile("Downloads", "Breaking.Bad.S01E09.mkv"),
+			}, downloads, []int{0, 2},
+		},
+		"unresolved files in a show folder": {
+			[]media.File{
+				parsedFile("Show", "One.S01E01.mkv"),
+				parsedFile("Show", "Two.S01E02.mkv"),
+			}, show, []int{0, 1},
+		},
+		"ready files that belong to the show": {
+			[]media.File{
+				parsedFile("Show", "Season 1", "One.S01E01.mkv"),
+				ready(parsedFile("Show", "Season 1", "Two.S01E02.mkv")),
+				ready(parsedFile("Show", "Show.S01E03.mkv")),
+				ready(parsedFile("Show", "S01E04.mkv")),
+			}, show, []int{0, 1, 2, 3},
+		},
+		"ready files sharing a reviewed choice": {
+			[]media.File{
+				reviewed(parsedFile("Show", "One.S01E01.mkv")),
+				reviewed(parsedFile("Show", "Two.S01E02.mkv")),
+			}, show, []int{0, 1},
+		},
+		"ready files sharing an ID": {
+			[]media.File{
+				ready(parsedFile("Show {tmdb-5}", "One.S01E01.mkv")),
+				ready(parsedFile("Show {tmdb-5}", "Two.S01E02.mkv")),
+			}, show, []int{0, 1},
+		},
+		"ready file with the selected title": {
+			[]media.File{
+				parsedFile("Downloads", "Office.US.S01E01.mkv"),
+				ready(parsedFile("Downloads", "Office.US.S01E02.mkv")),
+			}, downloads, []int{0, 1},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := EpisodeGroupIndices(test.files, 0, test.candidate)
+			slices.Sort(got)
+			if !slices.Equal(got, test.want) {
+				t.Errorf("group = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestReviewListsTheFilenameCandidatesFirst(t *testing.T) {
+	var many []string
+	for id := 100; id < 120; id++ {
+		many = append(many, fmt.Sprintf(`{"id":%d,"name":"Result %d"}`, id, id))
+	}
+	inexact := strings.Join(many, ",")
+	engine := showSearchEngine(t, map[string]string{
+		"Downloads": `{"id":1,"name":"Downloads"}`,
+		"Incoming":  inexact,
+		"Office US": `{"id":3,"name":"The Office"}`,
+		"Twins":     `{"id":4,"name":"Twins"},{"id":5,"name":"Twins"}`,
+		"One":       inexact,
+	})
+	for _, test := range []struct {
+		name    string
+		file    media.File
+		first   int
+		visible []int
+	}{
+		{"overruled folder", parsedFile("Downloads", "Office.US.S01E01.mkv"), 3, []int{3, 1}},
+		{"folder with many results", parsedFile("Incoming", "Office.US.S01E01.mkv"), 3, []int{3, 100}},
+		{"ambiguous show folder", parsedFile("Twins", "One.S01E01.mkv"), 100, []int{4, 5}},
+		{"ambiguous show with a season folder", parsedFile("Twins", "Season 1", "One.S01E01.mkv"), 4, []int{4, 5}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := engine.Match(context.Background(), []media.File{test.file}, settings.Defaults())[0]
+			if got.Status != media.Review || len(got.Candidates) == 0 || got.Candidates[0].ID != test.first {
+				t.Fatalf("%s = %s with %+v, want review starting with %d", got.Path, got.Status, got.Candidates, test.first)
+			}
+			// The review window shows ten candidates.
+			shown := got.Candidates[:min(10, len(got.Candidates))]
+			for _, id := range test.visible {
+				if !slices.ContainsFunc(shown, func(candidate media.Candidate) bool { return candidate.ID == id }) {
+					t.Errorf("candidate %d is not among the first ten", id)
+				}
+			}
+		})
+	}
+}
+
+func TestMatchSearchesAFailingFilenameTitleOnce(t *testing.T) {
+	var searches atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Query().Get("query") == "Downloads" {
+			_, _ = writer.Write([]byte(`{"results":[{"id":1,"name":"Downloads"}]}`))
+			return
+		}
+		searches.Add(1)
+		http.Error(writer, `{"status_message":"bad request"}`, http.StatusBadRequest)
+	}))
+	defer server.Close()
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	file := parsedFile("Downloads", "Breaking.Bad.S01E01.mkv")
+
+	got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
+
+	if got.Status != media.Review || len(got.Candidates) != 1 {
+		t.Errorf("status = %s with %d candidates, want review with the folder's", got.Status, len(got.Candidates))
+	}
+	if searches.Load() != 1 {
+		t.Errorf("filename title searched %d times, want 1", searches.Load())
+	}
+}
+
+func TestMatchKeepsShowsInFoldersNamedAfterAReleaseTagApart(t *testing.T) {
+	server := sharedFolderServer(t)
+	options := settings.Defaults()
+	options.TMDBToken = "token"
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	var files []media.File
+	for _, path := range []string{
+		filepath.Join("Breaking Bad", "Multi", "S01E01.mkv"),
+		filepath.Join("The Office", "Multi", "S01E02.mkv"),
+	} {
+		files = append(files, media.File{Path: path, Parsed: media.Parse(path)})
+	}
+
+	got := engine.Match(context.Background(), files, options)
+
+	for index, want := range []string{
+		"Breaking Bad - S01E01 - Pilot.mkv",
+		"The Office - S01E02 - Diversity Day.mkv",
+	} {
+		if got[index].Status != media.Ready || got[index].Proposed != want {
+			t.Errorf("%s = %s %q, want %q", got[index].Path, got[index].Status, got[index].Proposed, want)
+		}
 	}
 }
