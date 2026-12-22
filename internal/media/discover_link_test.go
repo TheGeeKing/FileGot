@@ -113,3 +113,23 @@ func TestDiscoverReportsABrokenLink(t *testing.T) {
 		}
 	})
 }
+
+func TestDiscoverAddsAFolderAndItsLinkOnce(t *testing.T) {
+	forEachLinkKind(t, func(t *testing.T, makeLink func(target, link string)) {
+		root := t.TempDir()
+		target, link := filepath.Join(root, "target"), filepath.Join(root, "link")
+		writeVideo(t, filepath.Join(target, "Movie.2024.mkv"))
+		writeVideo(t, filepath.Join(target, "Season 01", "Show.S01E01.mkv"))
+		makeLink(target, link)
+
+		for _, order := range [][]string{{target, link}, {link, target}} {
+			want := []string{
+				filepath.Join(order[0], "Movie.2024.mkv"),
+				filepath.Join(order[0], "Season 01", "Show.S01E01.mkv"),
+			}
+			if got := discoverPaths(t, DiscoverOptions{Recursive: true}, order...); !slices.Equal(got, want) {
+				t.Errorf("Discover(%q) = %q, want %q", order, got, want)
+			}
+		}
+	})
+}

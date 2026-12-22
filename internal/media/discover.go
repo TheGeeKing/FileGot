@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -20,7 +19,7 @@ type DiscoverOptions struct {
 }
 
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
-	seen := make(map[string]struct{})
+	seen := NewPathSet()
 	var files []File
 
 	add := func(path string) error {
@@ -29,17 +28,9 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return err
 		}
 		absolute = filepath.Clean(absolute)
-		key := absolute
-		if runtime.GOOS == "windows" {
-			key = strings.ToLower(key)
-		}
-		if _, exists := seen[key]; exists {
+		if !IsVideo(absolute) || !seen.Add(absolute) {
 			return nil
 		}
-		if !IsVideo(absolute) {
-			return nil
-		}
-		seen[key] = struct{}{}
 		parsed := Parse(absolute)
 		status := Unmatched
 		message := ""

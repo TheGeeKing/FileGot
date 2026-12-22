@@ -847,16 +847,17 @@ func (application *Application) addPathsNow(paths []string) {
 		return
 	}
 
-	existing := make(map[string]struct{}, len(application.files))
+	existing := media.NewPathSet()
 	for _, file := range application.files {
-		existing[pathKey(file.Path)] = struct{}{}
+		if file.Path != "" {
+			existing.Add(file.Path)
+		}
 	}
 	added := 0
 	for _, file := range discovered {
-		if _, duplicate := existing[pathKey(file.Path)]; duplicate {
+		if !existing.Add(file.Path) {
 			continue
 		}
-		existing[pathKey(file.Path)] = struct{}{}
 		application.files = append(application.files, file)
 		added++
 	}
