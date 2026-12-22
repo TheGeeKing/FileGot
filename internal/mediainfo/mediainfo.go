@@ -355,7 +355,8 @@ func audioChannelFormat(audio map[string]string) string {
 // resolutionClass returns the line count of the standard frame the video was
 // made for. Cropping black bars shortens one side only, so reaching either the
 // width or the height of a standard is enough, with 5% of slack for bars cropped
-// on both axes and for padding. Heights that fit no standard are kept as is.
+// on both axes and for padding. Heights that fit no standard are kept as is, as
+// are cropped DVD sizes such as 720x304, which could come from 480p or 576p.
 func resolutionClass(width, height string) int {
 	long, _ := strconv.Atoi(width)
 	short, _ := strconv.Atoi(height)
@@ -367,7 +368,7 @@ func resolutionClass(width, height string) int {
 	}
 	for _, standard := range []struct{ width, height int }{
 		{7680, 4320}, {3840, 2160}, {2560, 1440}, {1920, 1080},
-		{1280, 720}, {1024, 576}, {854, 480}, {640, 360},
+		{1280, 720}, {1024, 576}, {854, 480},
 	} {
 		if long*100 < standard.width*95 && short*100 < standard.height*95 {
 			continue
