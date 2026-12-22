@@ -757,7 +757,7 @@ func TestMatchTrustsTheShowFolderAboveATaggedSeasonFolder(t *testing.T) {
 		"Breaking Bad": `{"id":1,"name":"Breaking Bad"}`,
 		"Pilot":        `{"id":2,"name":"Pilot"}`,
 	})
-	for _, folder := range []string{"Season 1", "Season.01.1080p.BluRay", "Season 1 [1080p]", "S01 {x265}"} {
+	for _, folder := range []string{"Season 1", "Season.01.1080p.BluRay", "Season 1 [1080p]", "S01 {x265}", "Season 1 Web"} {
 		file := parsedFile("Breaking Bad", folder, "Pilot.S01E01.mkv")
 		got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
 		if got.Status != media.Ready || got.Candidate.ID != 1 {
@@ -770,6 +770,10 @@ func TestReviewGroupKeepsReadyFilesWithAnotherTitle(t *testing.T) {
 	ready := func(file media.File) media.File {
 		file.Status = media.Ready
 		return file
+	}
+	reviewed := func(file media.File) media.File {
+		file.Reviewed = media.TitleID{ID: 9, Kind: media.Episode}
+		return ready(file)
 	}
 	downloads := media.Candidate{ID: 1, Kind: media.Episode, Title: "Downloads"}
 	show := media.Candidate{ID: 2, Kind: media.Episode, Title: "Show"}
@@ -804,6 +808,18 @@ func TestReviewGroupKeepsReadyFilesWithAnotherTitle(t *testing.T) {
 				ready(parsedFile("Show", "Show.S01E03.mkv")),
 				ready(parsedFile("Show", "S01E04.mkv")),
 			}, show, []int{0, 1, 2, 3},
+		},
+		"ready files sharing a reviewed choice": {
+			[]media.File{
+				reviewed(parsedFile("Show", "One.S01E01.mkv")),
+				reviewed(parsedFile("Show", "Two.S01E02.mkv")),
+			}, show, []int{0, 1},
+		},
+		"ready files sharing an ID": {
+			[]media.File{
+				ready(parsedFile("Show {tmdb-5}", "One.S01E01.mkv")),
+				ready(parsedFile("Show {tmdb-5}", "Two.S01E02.mkv")),
+			}, show, []int{0, 1},
 		},
 		"ready file with the selected title": {
 			[]media.File{
@@ -884,5 +900,30 @@ func TestMatchSearchesAFailingFilenameTitleOnce(t *testing.T) {
 	}
 	if searches.Load() != 1 {
 		t.Errorf("filename title searched %d times, want 1", searches.Load())
+	}
+}
+
+func TestMatchKeepsShowsInFoldersNamedAfterAReleaseTagApart(t *testing.T) {
+	server := sharedFolderServer(t)
+	options := settings.Defaults()
+	options.TMDBToken = "token"
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	var files []media.File
+	for _, path := range []string{
+		filepath.Join("Breaking Bad", "Multi", "S01E01.mkv"),
+		filepath.Join("The Office", "Multi", "S01E02.mkv"),
+	} {
+		files = append(files, media.File{Path: path, Parsed: media.Parse(path)})
+	}
+
+	got := engine.Match(context.Background(), files, options)
+
+	for index, want := range []string{
+		"Breaking Bad - S01E01 - Pilot.mkv",
+		"The Office - S01E02 - Diversity Day.mkv",
+	} {
+		if got[index].Status != media.Ready || got[index].Proposed != want {
+			t.Errorf("%s = %s %q, want %q", got[index].Path, got[index].Status, got[index].Proposed, want)
+		}
 	}
 }

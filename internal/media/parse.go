@@ -40,13 +40,24 @@ type Identifier struct {
 
 var releaseTags = map[string]struct{}{
 	"2160p": {}, "1080p": {}, "720p": {}, "480p": {},
-	"bluray": {}, "bdrip": {}, "brrip": {}, "webrip": {}, "webdl": {}, "web": {},
+	"bluray": {}, "bdrip": {}, "brrip": {}, "webrip": {}, "webdl": {},
 	"hdtv": {}, "dvdrip": {}, "remux": {}, "x264": {}, "x265": {}, "h264": {},
 	"h265": {}, "hevc": {}, "av1": {}, "hdr": {}, "dv": {}, "aac": {}, "dts": {},
 	"truehd": {}, "atmos": {},
 	// Unambiguous scene language / audio tags (safe case-insensitive).
 	"truefrench": {}, "vostfr": {}, "vof": {}, "vff": {}, "vfi": {}, "vfq": {}, "vf2": {},
-	"multi": {}, "dual": {}, "dubbed": {}, "subbed": {},
+	"dubbed": {}, "subbed": {},
+}
+
+// Release tags that are also ordinary title words, as in Madame Web or Dual.
+// isAmbiguousTag decides from the context which one a token is.
+var ambiguousTags = map[string]struct{}{"web": {}, "multi": {}, "dual": {}}
+
+// Words that show the ambiguous tag before them is one, as in WEB-DL, Dual Audio
+// or Web 10bit. They do not cut a title by themselves.
+var ambiguousTagSuffixes = map[string]struct{}{
+	"dl": {}, "rip": {}, "audio": {}, "sub": {}, "subs": {},
+	"vf": {}, "vo": {}, "latino": {}, "uhd": {}, "4k": {}, "10bit": {}, "ac3": {},
 }
 
 // Language words that also appear in real titles. Only strip when the token is
@@ -142,7 +153,7 @@ func identifierIn(name string) (Identifier, bool) {
 // IsSeasonFolder reports whether a folder is named after a season alone, release
 // tags aside, as in Season 1 [1080p].
 func IsSeasonFolder(folder string) bool {
-	return seasonFolderPattern.MatchString(cleanTitle(filepath.Base(folder)))
+	return seasonFolderPattern.MatchString(trimAmbiguousTag(cleanTitle(filepath.Base(folder))))
 }
 
 func ParentHints(path string) []Parsed {
@@ -153,13 +164,25 @@ func ParentHints(path string) []Parsed {
 			break
 		}
 		name := cleanTitle(filepath.Base(parent))
-		if name != "" && !IsSeasonFolder(parent) {
+		if folder := trimAmbiguousTag(name); folder != "" && !IsSeasonFolder(parent) {
 			query, year := titleAndYear(name)
 			hints = append(hints, Parsed{Kind: Episode, Query: query, Year: year})
 		}
 		parent = filepath.Dir(parent)
 	}
 	return hints
+}
+
+// trimAmbiguousTag drops a last word such as Multi or Web, so that a folder
+// named only Multi, or Season 1 Web, is not taken for a show.
+func trimAmbiguousTag(name string) string {
+	words := strings.Fields(name)
+	if last := len(words) - 1; last >= 0 {
+		if _, found := ambiguousTags[strings.ToLower(words[last])]; found {
+			words = words[:last]
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func parentFallback(path, query string, year int) (string, int) {
@@ -199,20 +222,37 @@ func titleAndYear(value string) (string, int) {
 		}
 		offset = to
 	}
-	if year > 0 {
-		value = value[:start] + " " + value[end:]
+	if year == 0 {
+		return cleanTitle(value), 0
 	}
-	return cleanTitle(value), year
+	beforeYear := len(titleWords(strings.TrimRight(value[:start], " ._-([{")))
+	if beforeYear == 0 {
+		// The title follows the year, as in 2024 - Madame Web.
+		beforeYear = noYear
+	}
+	return joinTitle(titleWords(value[:start]+" "+value[end:]), beforeYear), year
 }
 
 func cleanTitle(value string) string {
+	return joinTitle(titleWords(value), noYear)
+}
+
+func titleWords(value string) []string {
 	// Windows paths often store accents as NFD; TMDB search only matches NFC.
 	value = norm.NFC.String(value)
 	value = bracketPattern.ReplaceAllString(value, " ")
 	value = emptyParenPattern.ReplaceAllString(value, " ")
 	value = strings.NewReplacer(".", " ", "_", " ", "-", " ").Replace(value)
 
-	words := strings.Fields(value)
+	return strings.Fields(value)
+}
+
+// noYear is the beforeYear of a name whose release year is unknown.
+const noYear = -1
+
+// joinTitle joins the words up to the first release tag. beforeYear is the
+// number of words found before the release year.
+func joinTitle(words []string, beforeYear int) string {
 	for i, word := range words {
 		trimmed := strings.Trim(word, " ._-")
 		normalized := strings.ToLower(trimmed)
@@ -224,10 +264,49 @@ func cleanTitle(value string) string {
 			words = words[:i]
 			break
 		}
+		if isAmbiguousTag(words, i, beforeYear) {
+			words = words[:i]
+			break
+		}
 	}
 
 	cleaned := strings.TrimSpace(spacePattern.ReplaceAllString(strings.Join(words, " "), " "))
 	return strings.TrimSpace(emptyParenPattern.ReplaceAllString(cleaned, " "))
+}
+
+// isAmbiguousTag reports whether words[i] is a release tag that could also be a
+// title word. It is one after the release year, when written like a tag (MULTi,
+// or WEB in a name that is not all capitals), or when another tag follows it.
+// Titles hardly ever have Multi after another word, so there it is always one.
+func isAmbiguousTag(words []string, i, beforeYear int) bool {
+	word := words[i]
+	normalized := strings.ToLower(word)
+	if _, found := ambiguousTags[normalized]; !found {
+		return false
+	}
+	if beforeYear != noYear && i >= beforeYear || normalized == "multi" && i > 0 {
+		return true
+	}
+	if isUpperToken(word) {
+		title := strings.Join(words[:i], "")
+		if beforeYear == noYear || title != "" && !isUpperToken(title) {
+			return true
+		}
+	} else if word[1:] != strings.ToLower(word[1:]) {
+		return true
+	}
+	next := i + 1
+	return next < len(words) && next != beforeYear && continuesTag(words, next, beforeYear)
+}
+
+func continuesTag(words []string, i, beforeYear int) bool {
+	word := strings.ToLower(words[i])
+	for _, tags := range []map[string]struct{}{releaseTags, uppercaseLanguageTags, ambiguousTagSuffixes} {
+		if _, found := tags[word]; found {
+			return true
+		}
+	}
+	return isAmbiguousTag(words, i, beforeYear)
 }
 
 func isUpperToken(value string) bool {

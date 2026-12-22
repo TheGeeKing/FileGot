@@ -35,13 +35,21 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 	var tvGroups [][]int
 	var movieIndices []int
 	var hintedIndices []int
+	var reviewedIndices []int
+	settled := make(map[int]bool) // files whose title does not come from a search
 	grouped := make(map[int]bool)
 	for index := range files {
 		if files[index].Imported || files[index].Status == media.Unsupported {
 			continue
 		}
+		if files[index].Reviewed.ID != 0 {
+			reviewedIndices = append(reviewedIndices, index)
+			settled[index] = true
+			continue
+		}
 		if _, ok := media.IDHint(files[index].Path); ok {
 			hintedIndices = append(hintedIndices, index)
+			settled[index] = true
 			continue
 		}
 		if files[index].Parsed.Kind == media.Episode {
@@ -55,22 +63,6 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 			continue
 		}
 		movieIndices = append(movieIndices, index)
-	}
-
-	for _, index := range hintedIndices {
-		wait.Add(1)
-		go func(index int) {
-			defer wait.Done()
-			withLimit(ctx, semaphore, func() {
-				identifier, _ := media.IDHint(files[index].Path)
-				candidate, err := matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
-				if err != nil {
-					setError(&files[index], err)
-					return
-				}
-				files[index] = matcher.Resolve(ctx, files[index], candidate, options)
-			})
-		}(index)
 	}
 
 	for _, index := range movieIndices {
@@ -101,6 +93,9 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 					var members []int
 					members, others = splitByCandidate(files, indices, titled[0], selected, seasonFolderHints)
 					for _, index := range members {
+						if settled[index] {
+							continue
+						}
 						files[index].Parsed.Query = matchedParsed.Query
 						files[index].Parsed.Year = matchedParsed.Year
 						withLimit(ctx, semaphore, func() {
@@ -109,6 +104,9 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 					}
 				} else {
 					for _, index := range titled {
+						if settled[index] {
+							continue
+						}
 						files[index].Candidates = candidates
 						if len(candidates) > 0 {
 							files[index].Status = media.Review
@@ -127,7 +125,52 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 	}
 
 	wait.Wait()
+
+	// Groups read their settled members, so these change only once groups are done.
+	for _, index := range hintedIndices {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			withLimit(ctx, semaphore, func() {
+				identifier, _ := media.IDHint(files[index].Path)
+				candidate, err := matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
+				if err != nil {
+					setError(&files[index], err)
+					return
+				}
+				files[index] = matcher.Resolve(ctx, files[index], candidate, options)
+			})
+		}(index)
+	}
+	for _, index := range reviewedIndices {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			withLimit(ctx, semaphore, func() {
+				files[index] = matcher.refreshReviewed(ctx, files[index], options)
+			})
+		}(index)
+	}
+	wait.Wait()
 	return files
+}
+
+// refreshReviewed applies the current settings, such as the language, to the
+// match chosen in Review. A failure only leaves a message on the file.
+func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, options settings.Settings) media.File {
+	parsed := file.Parsed
+	parsed.Kind = file.Reviewed.Kind
+	candidate, err := matcher.Lookup(ctx, parsed, file.Reviewed.ID, options)
+	if err != nil {
+		file.Message = "could not refresh the reviewed match: " + err.Error()
+		return file
+	}
+	refreshed := matcher.Resolve(ctx, file, candidate, options)
+	if refreshed.Status != media.Ready {
+		file.Message = "could not refresh the reviewed match: " + refreshed.Message
+		return file
+	}
+	return refreshed
 }
 
 func (matcher *Matcher) Search(ctx context.Context, parsed media.Parsed, options settings.Settings) ([]media.Candidate, error) {
@@ -228,6 +271,7 @@ func showCandidate(result tmdb.Show, parsed media.Parsed, options settings.Setti
 	}
 }
 
+// ResolveGroup applies a candidate chosen in Review to the files at indices.
 func (matcher *Matcher) ResolveGroup(
 	ctx context.Context,
 	input []media.File,
@@ -241,6 +285,8 @@ func (matcher *Matcher) ResolveGroup(
 			return input
 		}
 		files[index] = matcher.Resolve(ctx, files[index], candidate, options)
+		// Kept on failure too, so that a later match tries this choice again.
+		files[index].Reviewed = media.TitleID{ID: candidate.ID, Kind: candidate.Kind}
 	}
 	if ctx.Err() != nil {
 		return input
@@ -250,14 +296,22 @@ func (matcher *Matcher) ResolveGroup(
 
 // EpisodeGroupIndices returns the files that choosing candidate for selected
 // also applies to: those with the same title, and those whose own title or
-// folder names the candidate. A ready file with another title keeps its match
-// unless it is in a season folder of the candidate.
+// folder names the candidate. A file whose path has an ID follows that ID,
+// unless selected has the same one, and a file reviewed earlier keeps its
+// choice, unless selected shares it. Any other ready file with another title
+// keeps its match unless it is in a season folder of the candidate.
 func EpisodeGroupIndices(files []media.File, selected int, candidate media.Candidate) []int {
 	members, _ := splitByCandidate(files, relatedEpisodeIndices(files, selected), selected, candidate, media.ParentHints)
 	title := parsedKey(files[selected].Parsed)
+	selectedID, _ := media.IDHint(files[selected].Path)
 	return slices.DeleteFunc(members, func(index int) bool {
 		file := files[index]
-		return index != selected && file.Status == media.Ready &&
+		identifier, hinted := media.IDHint(file.Path)
+		if hinted && identifier != selectedID ||
+			file.Reviewed.ID != 0 && file.Reviewed != files[selected].Reviewed {
+			return true
+		}
+		return !hinted && file.Reviewed.ID == 0 && file.Status == media.Ready &&
 			hasFilenameTitle(file) && parsedKey(file.Parsed) != title &&
 			!namesCandidate(file, candidate, seasonFolderHints)
 	})
