@@ -104,6 +104,10 @@ type showResponse struct {
 	Image     struct {
 		Medium string `json:"medium"`
 	} `json:"image"`
+	Externals struct {
+		IMDB string `json:"imdb"`
+		TVDB int    `json:"thetvdb"`
+	} `json:"externals"`
 }
 
 type episodeResponse struct {
@@ -156,8 +160,16 @@ func (client *Client) ShowDetails(ctx context.Context, id int, _ string) (tv.Sho
 	return response.show(), err
 }
 
+// ShowExternalIDs returns the IDs that link a show to other databases.
+func (client *Client) ShowExternalIDs(ctx context.Context, id int) (tv.ExternalIDs, error) {
+	response, err := load[showResponse](ctx, client, fmt.Sprintf("/shows/%d", id))
+	return tv.ExternalIDs(response.Externals), err
+}
+
 // LookupShow finds the show with an IMDb or TheTVDB ID, if TVmaze knows it.
-func (client *Client) LookupShow(ctx context.Context, identifier media.Identifier) (tv.Show, bool, error) {
+func (client *Client) LookupShow(
+	ctx context.Context, identifier media.Identifier, _ string,
+) (tv.Show, bool, error) {
 	parameter := "imdb"
 	if identifier.Source == media.TVDB {
 		parameter = "thetvdb"

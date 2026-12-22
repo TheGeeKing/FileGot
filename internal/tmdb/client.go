@@ -165,9 +165,6 @@ func (client *Client) ShowDetails(ctx context.Context, id int, language string) 
 	return show, err
 }
 
-// ErrNoToken reports that TMDB cannot be asked anything.
-var ErrNoToken = errors.New("TMDB Read Access Token is required")
-
 // ShowExternalIDs returns the IDs that link a show to other databases.
 func (client *Client) ShowExternalIDs(ctx context.Context, id int) (tv.ExternalIDs, error) {
 	var ids tv.ExternalIDs
@@ -219,6 +216,17 @@ func (client *Client) Find(
 	return response.Movies, response.Shows, err
 }
 
+// LookupShow finds the show with an IMDb or TheTVDB ID, if TMDB knows it.
+func (client *Client) LookupShow(
+	ctx context.Context, identifier media.Identifier, language string,
+) (Show, bool, error) {
+	_, shows, err := client.Find(ctx, identifier.Value, string(identifier.Source)+"_id", language)
+	if err != nil || len(shows) == 0 {
+		return Show{}, false, err
+	}
+	return shows[0], true, nil
+}
+
 func (client *Client) ShowSeasons(ctx context.Context, seriesID int, language string) ([]Season, error) {
 	var response struct {
 		Seasons []Season `json:"seasons"`
@@ -262,7 +270,7 @@ func (client *Client) Translations(ctx context.Context) ([]string, error) {
 
 func (client *Client) get(ctx context.Context, path string, values url.Values, target any) error {
 	if client.token == "" {
-		return ErrNoToken
+		return errors.New("TMDB Read Access Token is required")
 	}
 	endpoint := client.baseURL + path
 	if len(values) > 0 {

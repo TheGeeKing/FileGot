@@ -2,15 +2,12 @@ package matcher
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"strconv"
 	"sync"
 
 	"github.com/TheGeeKing/FileGot/internal/media"
 	"github.com/TheGeeKing/FileGot/internal/settings"
-	"github.com/TheGeeKing/FileGot/internal/tmdb"
 	"github.com/TheGeeKing/FileGot/internal/tv"
 )
 
@@ -79,53 +76,43 @@ func addAliases(ctx context.Context, source aliasSource, parsed media.Parsed, ca
 	}
 }
 
-// linkSource is a provider that knows the IDs its shows have in other databases.
-type linkSource interface {
-	LookupShow(ctx context.Context, identifier media.Identifier) (tv.Show, bool, error)
+// linker is a provider that links its shows to other databases.
+type linker interface {
+	ShowExternalIDs(ctx context.Context, id int) (tv.ExternalIDs, error)
+	// LookupShow finds the show with an IMDb or TheTVDB ID, if there is one.
+	LookupShow(ctx context.Context, identifier media.Identifier, language string) (tv.Show, bool, error)
 }
 
-// link is the show an ID from a path leads to at the selected provider.
-type link struct {
-	candidate media.Candidate
-	found     bool
-	err       error
+// ownIDs reports which IDs in a path the selected provider resolves itself. TMDB
+// also finds IMDb and TheTVDB ones, and reports those it does not know.
+func ownIDs(source media.IDSource, provider media.Provider) bool {
+	return (source == media.TVMAZE) == (provider == media.ProviderTVmaze)
 }
 
-// linkIdentifiers looks up the foreign IDs in the paths of episodes, once each,
-// when the selected provider is not the one that resolves them itself. An ID
-// that leads nowhere is not found; its files are searched by title instead.
+// linkIdentifiers finds the shows that foreign IDs in the paths of episodes lead
+// to at the selected provider, looking up each ID once. An ID is left out when
+// that fails for any reason; its files are then searched by title.
 func (matcher *Matcher) linkIdentifiers(
 	ctx context.Context, files []media.File, options settings.Settings, semaphore chan struct{},
-) map[media.Identifier]link {
-	links := make(map[media.Identifier]link)
-	provider, err := matcher.tvProvider(options.TVProvider)
-	source, ok := provider.(linkSource)
-	if err != nil || !ok {
-		return links
-	}
+) map[media.Identifier]media.Candidate {
+	links := make(map[media.Identifier]media.Candidate)
+	started := make(map[media.Identifier]bool)
 	var mutex sync.Mutex
 	var wait sync.WaitGroup
 	for _, file := range files {
 		identifier, hinted := media.IDHint(file.Path)
-		if !hinted || identifier.Source == media.TVMAZE || file.Parsed.Kind != media.Episode ||
-			file.Imported || file.Reviewed.ID != 0 {
+		if !hinted || started[identifier] || ownIDs(identifier.Source, options.TVProvider) ||
+			file.Parsed.Kind != media.Episode || file.Imported || file.Reviewed.ID != 0 {
 			continue
 		}
-		mutex.Lock()
-		_, started := links[identifier]
-		if !started {
-			links[identifier] = link{err: context.Canceled} // until it is looked up
-		}
-		mutex.Unlock()
-		if started {
-			continue
-		}
+		started[identifier] = true
 		wait.Go(func() {
 			withLimit(ctx, semaphore, func() {
-				show, found, err := matcher.linkShow(ctx, source, identifier)
-				mutex.Lock()
-				defer mutex.Unlock()
-				links[identifier] = link{showCandidate(show, media.Parsed{}, options), found, err}
+				if show, found := matcher.linkShow(ctx, identifier, options); found {
+					mutex.Lock()
+					defer mutex.Unlock()
+					links[identifier] = showCandidate(show, media.Parsed{}, options)
+				}
 			})
 		})
 	}
@@ -133,24 +120,25 @@ func (matcher *Matcher) linkIdentifiers(
 	return links
 }
 
-// linkShow finds the show of identifier at source. A TMDB ID goes through the
-// IDs that TMDB lists for the show, which takes a token.
+// linkShow finds the show of a foreign ID at the selected provider. An ID of
+// another TV provider goes through the external IDs listed there.
 func (matcher *Matcher) linkShow(
-	ctx context.Context, source linkSource, identifier media.Identifier,
-) (tv.Show, bool, error) {
+	ctx context.Context, identifier media.Identifier, options settings.Settings,
+) (tv.Show, bool) {
+	target, ok := matcher.linker(options.TVProvider)
+	if !ok {
+		return tv.Show{}, false
+	}
 	identifiers := []media.Identifier{identifier}
-	if identifier.Source == media.TMDB {
+	if identifier.Source == media.TMDB || identifier.Source == media.TVMAZE {
+		origin, ok := matcher.linker(media.ParseProvider(string(identifier.Source)))
 		id, err := strconv.Atoi(identifier.Value)
-		if err != nil {
-			return tv.Show{}, false, nil
+		if !ok || err != nil {
+			return tv.Show{}, false
 		}
-		external, err := matcher.client.ShowExternalIDs(ctx, id)
-		var refusal *tmdb.Error
-		if errors.Is(err, tmdb.ErrNoToken) || errors.As(err, &refusal) && refusal.StatusCode == http.StatusNotFound {
-			return tv.Show{}, false, nil
-		}
+		external, err := origin.ShowExternalIDs(ctx, id)
 		if err != nil {
-			return tv.Show{}, false, err
+			return tv.Show{}, false
 		}
 		identifiers = nil
 		if external.IMDB != "" {
@@ -161,21 +149,18 @@ func (matcher *Matcher) linkShow(
 		}
 	}
 	for _, identifier := range identifiers {
-		if show, found, err := source.LookupShow(ctx, identifier); found || err != nil {
-			return show, found, err
+		if show, found, err := target.LookupShow(ctx, identifier, options.Language); err == nil && found {
+			return show, true
 		}
 	}
-	return tv.Show{}, false, nil
+	return tv.Show{}, false
 }
 
-// checkIdentifier refuses a TVmaze ID from a path where TMDB is in use.
-func checkIdentifier(kind media.Kind, options settings.Settings) error {
-	if kind == media.Movie {
-		return errors.New("the path has a TVmaze ID, but movies are matched with TMDB; choose the match in Review")
+func (matcher *Matcher) linker(wanted media.Provider) (linker, bool) {
+	provider, err := matcher.tvProvider(wanted)
+	if err != nil {
+		return nil, false
 	}
-	if options.TVProvider != media.ProviderTVmaze {
-		return fmt.Errorf("the path has a TVmaze ID, but the selected TV provider is %s; "+
-			"change the provider in Settings or choose the show in Review", options.TVProvider.Label())
-	}
-	return nil
+	found, ok := provider.(linker)
+	return found, ok
 }

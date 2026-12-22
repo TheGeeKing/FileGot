@@ -254,7 +254,7 @@ func TestLookupFollowsTheRedirectWithinTheRateLimit(t *testing.T) {
 			if index == 0 {
 				identifier = media.Identifier{Source: media.IMDB, Value: "tt0903747"}
 			}
-			show, found, err := client.LookupShow(t.Context(), identifier)
+			show, found, err := client.LookupShow(t.Context(), identifier, "")
 			if err != nil || !found || show.ID != 169 || show.Provider != media.ProviderTVmaze {
 				t.Fatalf("lookup = %#v, %t, %v", show, found, err)
 			}
@@ -265,7 +265,7 @@ func TestLookupFollowsTheRedirectWithinTheRateLimit(t *testing.T) {
 		if len(times) != 30 || times[20].Sub(times[0]) < 10*time.Second {
 			t.Errorf("redirects do not count in the rate limit: %d requests", len(times))
 		}
-		if _, found, err := client.LookupShow(t.Context(), media.Identifier{Source: media.TVDB, Value: "404"}); found || err != nil {
+		if _, found, err := client.LookupShow(t.Context(), media.Identifier{Source: media.TVDB, Value: "404"}, ""); found || err != nil {
 			t.Errorf("unknown ID = %t, %v; want not found without an error", found, err)
 		}
 	})

@@ -2,7 +2,6 @@ package tmdb
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -125,8 +124,5 @@ func TestClientLoadsExternalIDs(t *testing.T) {
 	got, err := NewWithHTTPClient("token", server.URL, server.Client()).ShowExternalIDs(context.Background(), 1396)
 	if want := (tv.ExternalIDs{IMDB: "tt0903747", TVDB: 81189}); err != nil || got != want {
 		t.Errorf("external IDs = %#v, %v; want %#v", got, err, want)
-	}
-	if _, err := New("").ShowExternalIDs(context.Background(), 1); !errors.Is(err, ErrNoToken) {
-		t.Errorf("error without a token = %v", err)
 	}
 }

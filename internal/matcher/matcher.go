@@ -54,8 +54,12 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 			continue
 		}
 		identifier, hinted := media.IDHint(files[index].Path)
-		linked, foreign := links[identifier]
-		if hinted && (files[index].Parsed.Kind != media.Episode || !foreign || linked.found || linked.err != nil) {
+		provider := options.TVProvider
+		if files[index].Parsed.Kind == media.Movie {
+			provider = media.ProviderTMDB
+		}
+		if _, linked := links[identifier]; hinted && (linked && files[index].Parsed.Kind == media.Episode ||
+			ownIDs(identifier.Source, provider)) {
 			hintedIndices = append(hintedIndices, index)
 			settled[index] = true
 			continue
@@ -141,9 +145,9 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 			defer wait.Done()
 			withLimit(ctx, semaphore, func() {
 				identifier, _ := media.IDHint(files[index].Path)
-				linked, foreign := links[identifier]
-				candidate, err := linked.candidate, linked.err
-				if !foreign || files[index].Parsed.Kind != media.Episode {
+				candidate, linked := links[identifier]
+				var err error
+				if !linked || files[index].Parsed.Kind != media.Episode {
 					candidate, err = matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
 				}
 				if err != nil {
@@ -241,11 +245,6 @@ func (matcher *Matcher) LookupIdentifier(
 	identifier media.Identifier,
 	options settings.Settings,
 ) (media.Candidate, error) {
-	if identifier.Source == media.TVMAZE {
-		if err := checkIdentifier(parsed.Kind, options); err != nil {
-			return media.Candidate{}, err
-		}
-	}
 	if identifier.Source == media.TMDB || identifier.Source == media.TVMAZE {
 		id, err := strconv.Atoi(identifier.Value)
 		if err != nil {
