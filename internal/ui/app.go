@@ -413,6 +413,9 @@ func (application *Application) fileColumnText(file media.File, column int) stri
 	case 1:
 		return application.statusText(file)
 	default:
+		if file.IsExpectedEpisode() && file.Proposed == "" {
+			return "Name completed after pairing"
+		}
 		return file.Proposed
 	}
 }
@@ -905,7 +908,7 @@ func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.E
 		if _, duplicate := existing[key]; duplicate {
 			continue
 		}
-		proposed, err := options.FormatName("", candidate)
+		proposed, err := expectedName(candidate, options)
 		if err != nil {
 			return 0, err
 		}
@@ -1391,8 +1394,21 @@ func (application *Application) unpairExpected(index int) error {
 	return nil
 }
 
+// expectedName names an episode that has no local file yet. The name is empty
+// when the template only lacks the technical values that pairing will provide.
+func expectedName(candidate media.Candidate, options settings.Settings) (string, error) {
+	proposed, err := options.FormatName("", candidate)
+	if err == nil || options.NamingMode != settings.NamingAdvanced ||
+		!media.AdvancedTemplateUsesTechnicalMetadata(namingTemplate(options, candidate.Kind)) {
+		return proposed, err
+	}
+	// Example values tell missing technical data apart from other errors.
+	_, err = options.FormatNameWithMetadata("", candidate, media.ExampleTechnicalMetadata())
+	return "", err
+}
+
 func unpairedExpected(file media.File, options settings.Settings) (media.File, error) {
-	proposed, err := options.FormatName("", file.Candidate)
+	proposed, err := expectedName(file.Candidate, options)
 	if err != nil {
 		return media.File{}, err
 	}
@@ -1402,6 +1418,7 @@ func unpairedExpected(file media.File, options settings.Settings) (media.File, e
 		Kind: media.Episode, Query: file.Candidate.Title, Year: file.Candidate.SeriesYear,
 		Season: file.Candidate.Season, Episode: file.Candidate.Episode,
 	}
+	file.Technical = mediainfo.Metadata{}
 	file.Proposed = proposed
 	file.Status = media.Expected
 	file.Message = "waiting for a local file"
@@ -2336,7 +2353,13 @@ func (application *Application) refreshProposedNames() error {
 			}
 			files[index].Technical = technical
 		}
-		proposed, err := options.FormatNameWithMetadata(file.Path, file.Candidate, file.Technical)
+		var proposed string
+		var err error
+		if file.Path == "" {
+			proposed, err = expectedName(file.Candidate, options)
+		} else {
+			proposed, err = options.FormatNameWithMetadata(file.Path, file.Candidate, file.Technical)
+		}
 		if err != nil {
 			files[index].Status = media.Error
 			files[index].Message = err.Error()
