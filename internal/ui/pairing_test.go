@@ -72,6 +72,8 @@ func TestImportEpisodesPairsFilesOfTheSameShow(t *testing.T) {
 		"already matched to show":   {file: sameShow, show: office},
 		"show folder":               {file: localFile("The Office (2005)", "Season 1", "to.S01E01.mkv"), show: office},
 		"release folder":            {file: localFile("The.Office.S01.REPACK.1080p", "to.s01e01.mkv"), show: office},
+		"complete series folder":    {file: localFile("The Office The Complete Series", "to.S01E01.mkv"), show: office},
+		"quality folder":            {file: localFile("The Office", "Season 1", "1080p", "to.S01E01.mkv"), show: office},
 		"apostrophe":                {file: localFile("media", "Greys.Anatomy.S01E01.mkv"), show: named("Grey's Anatomy")},
 		"ampersand":                 {file: localFile("media", "Law.and.Order.S01E01.mkv"), show: named("Law & Order")},
 		"accent":                    {file: localFile("media", "Pokemon.S01E01.mkv"), show: named("Pokémon")},
@@ -161,6 +163,32 @@ func TestFilesOfAnotherShowOnlyYieldToFilesOfTheImportedShow(t *testing.T) {
 					t.Fatalf("paired %q=%t %q=%t, want only the second to be %t",
 						testCase.skipped.Path, application.files[0].IsEpisodePairing(),
 						local.file.Path, application.files[1].IsEpisodePairing(), local.want)
+				}
+			})
+		}
+	}
+}
+
+func TestParentFolderDoesNotHideAnotherShow(t *testing.T) {
+	for show, files := range map[string][]media.File{
+		"Star Trek": {
+			localFile("Star Trek", "Star Trek Voyager", "Star.Trek.Voyager.S01E01.mkv"),
+			localFile("Star Trek", "Star.Trek.Voyager.S01E01.mkv"),
+			localFile("Star Trek", "Voyager", "Season 1", "voy.S01E01.mkv"),
+		},
+		"Dexter": {
+			localFile("Dexter", "Dexter New Blood", "Dexter.New.Blood.S01E01.mkv"),
+		},
+	} {
+		for _, file := range files {
+			t.Run(file.Path, func(t *testing.T) {
+				application := newTestApplication(t)
+				application.files = []media.File{file}
+
+				importTestEpisodes(t, application, 42, show, tmdb.Episode{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1})
+
+				if application.files[0].IsEpisodePairing() {
+					t.Fatalf("paired with %s", show)
 				}
 			})
 		}

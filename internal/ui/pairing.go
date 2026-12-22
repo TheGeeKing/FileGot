@@ -14,6 +14,7 @@ import (
 
 var countrySuffixPattern = regexp.MustCompile(`(?i)[\s(]+(?:us|uk|au|nz)\)?$`)
 var seasonSuffixPattern = regexp.MustCompile(`(?i)\s(?:s|season|saison)\s*\d+(?:\s.*)?$`)
+var completeSuffixPattern = regexp.MustCompile(`(?i)(?:\sthe)?\scomplete(?:\s(?:series|collection))?$`)
 
 type showRelation int
 
@@ -47,9 +48,12 @@ func relateShow(local, expected media.File) showRelation {
 	if own := media.Parse(filepath.Base(local.Path)); own.Kind == media.Episode {
 		title = showTitleKey(own.Query)
 	}
-	if slices.Contains(names, title) || slices.ContainsFunc(media.ParentHints(local.Path), func(hint media.Parsed) bool {
-		return slices.Contains(names, showTitleKey(seasonSuffixPattern.ReplaceAllString(hint.Query, "")))
-	}) {
+	if slices.Contains(names, title) {
+		return sameShow
+	}
+	// Star.Trek.Voyager in a Star Trek folder is a spin-off, not an abbreviation.
+	extends := slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(title, name) })
+	if !extends && slices.Contains(names, showFolderKey(local.Path)) {
 		return sameShow
 	}
 	// A folder that does not name the show may be any folder, such as Downloads.
@@ -68,6 +72,20 @@ func namesAnotherShow(local, expected media.File) bool {
 // show does not when local is known to belong to the right one.
 func competesForExpected(other, local, expected media.File) bool {
 	return !namesAnotherShow(other, expected) || relateShow(local, expected) != sameShow
+}
+
+// showFolderKey returns the title key of the nearest folder with a title, passing
+// over folders such as Season 1 or 1080p.
+func showFolderKey(path string) string {
+	for parent := filepath.Dir(path); parent != path; path, parent = parent, filepath.Dir(parent) {
+		for _, hint := range media.ParentHints(path) {
+			title := seasonSuffixPattern.ReplaceAllString(hint.Query, "")
+			if key := showTitleKey(completeSuffixPattern.ReplaceAllString(title, "")); key != "" {
+				return key
+			}
+		}
+	}
+	return ""
 }
 
 // showTitleKey reduces a show title to what filenames keep of it. It parses the
