@@ -4,12 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
 
 	"github.com/TheGeeKing/FileGot/internal/media"
+	"github.com/TheGeeKing/FileGot/internal/settings"
 )
 
 // organizeFixture loads one matched movie and one matched episode, and
@@ -212,5 +214,124 @@ func TestFailedRenameLeavesExpectedEpisodesAlone(t *testing.T) {
 
 	if application.files[0].Status != media.Error || application.files[2].Status != media.Expected {
 		t.Fatalf("files = %#v", application.files)
+	}
+}
+
+// useMediaCenters names the files of the fixture with media center helpers, as
+// saving the settings does.
+func useMediaCenters(t *testing.T, application *Application) {
+	t.Helper()
+	options := application.settings.Load()
+	options.NamingMode = settings.NamingAdvanced
+	options.MovieTemplate, options.EpisodeTemplate = "{plex.id}", "{jellyfin.id}"
+	options.ConfirmRename = false
+	if err := application.settings.Save(options); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.refreshProposedNames(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOrganizeUsesMediaCenterLayouts(t *testing.T) {
+	application, movieRoot, tvRoot := organizeFixture(t, true, true)
+	useMediaCenters(t, application)
+
+	operations, skipped, err := application.organizeOperations()
+	if err != nil || skipped != 0 || len(operations) != 2 {
+		t.Fatalf("operations = %#v, %d skipped, %v", operations, skipped, err)
+	}
+	for index, want := range []string{
+		filepath.Join(movieRoot, "Dune (2021) {tmdb-1}", "Dune (2021) {tmdb-1}.mkv"),
+		filepath.Join(tvRoot, "Show (2020) [tmdbid-2]", "Season 01", "Show (2020) - S01E02.mkv"),
+	} {
+		if operations[index].To != want {
+			t.Errorf("destination %d = %s, want %s", index, operations[index].To, want)
+		}
+	}
+	if err := application.renamer.Check(operations); err != nil {
+		t.Fatal(err)
+	}
+	application.applyOperations(operations, organizeWording)
+	application.tasks.Wait()
+	for _, operation := range operations {
+		if _, err := os.Stat(operation.To); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestOrganizeWithMediaCenterStaysInsideTheLibrary(t *testing.T) {
+	application, movieRoot, _ := organizeFixture(t, true, true)
+	application.files = application.files[:1]
+	application.files[0].Candidate.Title = `../..\Alien/..`
+	useMediaCenters(t, application)
+
+	operations, _, err := application.organizeOperations()
+	if err != nil || len(operations) != 1 {
+		t.Fatalf("operations = %#v, %v", operations, err)
+	}
+	relative, err := filepath.Rel(movieRoot, operations[0].To)
+	if err != nil || filepath.Dir(filepath.Dir(relative)) != "." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		t.Fatalf("destination %s is not one folder below %s", operations[0].To, movieRoot)
+	}
+}
+
+func TestOrganizeChecksMediaCenterConflicts(t *testing.T) {
+	application, movieRoot, _ := organizeFixture(t, true, true)
+	useMediaCenters(t, application)
+	existing := filepath.Join(movieRoot, "Dune (2021) {tmdb-1}", "Dune (2021) {tmdb-1}.mkv")
+	if err := os.Mkdir(filepath.Dir(existing), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(existing, []byte("other"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	operations, _, err := application.organizeOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := application.renamer.Check(operations); err == nil {
+		t.Fatal("an existing file at the destination should be a conflict")
+	}
+}
+
+func TestRenameWithMediaCenterCreatesNoFolder(t *testing.T) {
+	application, movieRoot, tvRoot := organizeFixture(t, true, true)
+	useMediaCenters(t, application)
+	folder := filepath.Dir(application.files[0].Path)
+
+	application.applyRename()
+	application.tasks.Wait()
+
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	want := []string{"Dune (2021) {tmdb-1}.mkv", "Movies", "Show (2020) - S01E02.mkv", "TV"}
+	if !slices.Equal(names, want) {
+		t.Errorf("folder holds %q, want %q", names, want)
+	}
+	for _, root := range []string{movieRoot, tvRoot} {
+		if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+			t.Errorf("%s holds %v, %v", root, left, err)
+		}
+	}
+}
+
+func TestMediaCenterWithoutEpisodeFailsTheRow(t *testing.T) {
+	application, _, _ := organizeFixture(t, true, true)
+	application.files[1].Candidate.Episode = 0
+	useMediaCenters(t, application)
+
+	if file := application.files[1]; file.Status != media.Error || !strings.Contains(file.Message, "episode number is required") {
+		t.Fatalf("file = %#v", file)
+	}
+	if operations, _, err := application.organizeOperations(); err != nil || len(operations) != 1 {
+		t.Fatalf("operations = %#v, %v", operations, err)
 	}
 }

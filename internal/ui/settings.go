@@ -490,7 +490,8 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	libraryHelp := widget.NewLabel("Organize moves matched files into these folders, which must exist " +
 		"on the same drive as the files:\n" +
 		"Movies: Movie Title (Year)\\file\n" +
-		"TV: Series Title (Year)\\Season 01\\file")
+		"TV: Series Title (Year)\\Season 01\\file\n" +
+		"Advanced templates can choose other folders with {plex}, {kodi}, {emby} or {jellyfin}.")
 	libraryHelp.Wrapping = fyne.TextWrapWord
 	libraryTab := container.NewTabItem("Library", container.NewVBox(
 		widget.NewForm(

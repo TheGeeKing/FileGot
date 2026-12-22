@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"bytes"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
@@ -87,5 +89,42 @@ func TestAdvancedNamingValidationAndRendering(t *testing.T) {
 	value.MovieTemplate = `{n.unknown()}`
 	if err := store.Validate(value); err == nil {
 		t.Fatal("unsupported template action should fail validation")
+	}
+}
+
+func TestLibraryFoldersFollowTheNamingMode(t *testing.T) {
+	movie := media.Candidate{ID: 1, Kind: media.Movie, Title: "Dune", Year: 2021}
+	episode := media.Candidate{ID: 2, Kind: media.Episode, Title: "Show", SeriesYear: 2020, Season: 1, Episode: 2}
+	value := Defaults()
+	value.MovieTemplate, value.EpisodeTemplate = "{plex.id}", "{jellyfin.id}"
+
+	for mode, want := range map[string][2]string{
+		NamingSimple:   {"Dune (2021)", "Show (2020)/Season 01"},
+		NamingAdvanced: {"Dune (2021) {tmdb-1}", "Show (2020) [tmdbid-2]/Season 01"},
+	} {
+		value.NamingMode = mode
+		for index, candidate := range []media.Candidate{movie, episode} {
+			folders, err := value.LibraryFolders(candidate)
+			if got := strings.Join(folders, "/"); err != nil || got != want[index] {
+				t.Errorf("%s: LibraryFolders() = %q, %v, want %q", mode, got, err, want[index])
+			}
+		}
+	}
+}
+
+func TestMediaCenterTemplatesSurvivePresetFiles(t *testing.T) {
+	value := Defaults()
+	value.NamingMode = NamingAdvanced
+	value.MovieTemplate, value.EpisodeTemplate = "{plex.id}", `{kodi}{" [$vf]"}`
+	data, err := value.NamingPreset().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadNamingPreset(bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	value.MovieTemplate = "{plex}{emby}"
+	if _, err := value.NamingPreset().Encode(); err == nil {
+		t.Fatal("a template with two layouts should be refused")
 	}
 }
