@@ -30,5 +30,7 @@ func main() {
 
 	store := settings.NewStore(a.Preferences())
 	renamer := rename.NewManager(filepath.Join(configDir, "FileGot", "last-rename.json"))
-	ui.New(a, store, renamer).Run()
+	application := ui.New(a, store, renamer)
+	application.UseProfiles(settings.OpenProfiles(store, filepath.Join(configDir, "FileGot", "profiles.json")))
+	application.Run()
 }

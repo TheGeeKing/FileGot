@@ -45,6 +45,7 @@ type Application struct {
 	app            fyne.App
 	window         fyne.Window
 	settings       *settings.Store
+	profiles       *settings.Profiles
 	renamer        *rename.Manager
 	metadataWriter *metadata.Writer
 	updates        *update.Client
@@ -229,16 +230,13 @@ func (application *Application) build() {
 	application.organizeButton = widget.NewButtonWithIcon("Organize", theme.FolderIcon(), application.confirmOrganize)
 	application.metadataButton = widget.NewButtonWithIcon("Write Metadata", theme.DocumentSaveIcon(), application.writeMetadata)
 	application.historyButton = widget.NewButtonWithIcon("History", theme.HistoryIcon(), application.showHistory)
-	showSettings := func() {
-		ShowSettings(application.app, application.settings, application.refreshNames)
-	}
 	application.window.SetMainMenu(fyne.NewMainMenu(
 		fyne.NewMenu(
 			"File",
 			fyne.NewMenuItemWithIcon("Add File", theme.FileIcon(), application.addFile),
 			fyne.NewMenuItemWithIcon("Add Folder", theme.FolderOpenIcon(), application.addFolder),
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItemWithIcon("Settings", theme.SettingsIcon(), showSettings),
+			fyne.NewMenuItemWithIcon("Settings", theme.SettingsIcon(), func() { application.openSettings(false) }),
 		),
 		fyne.NewMenu(
 			"Help",
@@ -321,6 +319,11 @@ func (application *Application) runQueued() {
 
 // refreshNames applies saved settings to the proposed names.
 func (application *Application) refreshNames() {
+	application.refreshNamesThen("Settings saved.")
+}
+
+// refreshNamesThen shows status once the names are up to date.
+func (application *Application) refreshNamesThen(status string) {
 	application.whenIdle(func() {
 		application.busy = true
 		application.setStatus("Refreshing names…")
@@ -335,7 +338,7 @@ func (application *Application) refreshNames() {
 					application.updateButtons()
 					return
 				}
-				application.setStatus("Settings saved.")
+				application.setStatus(status)
 				application.refresh()
 			})
 		})

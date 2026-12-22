@@ -90,6 +90,11 @@ func newNamingReferenceTable(rows func() []namingSyntaxRow) *widget.Table {
 }
 
 func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
+	showSettings(app, store, nil, onSaved)
+}
+
+// showSettings leaves the profiles out if they are nil.
+func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfiles, onSaved func()) {
 	window := app.NewWindow("FileGot Settings")
 	current := store.Load()
 
@@ -514,6 +519,10 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	)))
 
 	saveButton.OnTapped = func() {
+		if profiles != nil && !profiles.current() {
+			validation.SetText("These are the settings of another profile. Close this window and open Settings again.")
+			return
+		}
 		if err := store.Save(value()); err != nil {
 			validation.SetText(err.Error())
 			return
@@ -572,6 +581,13 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	})
 
 	tabs := container.NewAppTabs(providerTab, mediaInfoTab, namingTab, libraryTab, behaviorTab)
+	if profiles != nil {
+		tab := profiles.tab(window, func() bool { return value() != current })
+		tabs.Append(tab)
+		if profiles.selected {
+			tabs.Select(tab)
+		}
+	}
 	footer := container.NewBorder(nil, nil, restoreButton, container.NewHBox(cancelButton, saveButton), validation)
 	window.SetContent(container.NewBorder(nil, footer, nil, nil, tabs))
 	window.Resize(fyne.NewSize(1040, 700))
