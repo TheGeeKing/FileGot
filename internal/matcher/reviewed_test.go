@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -146,5 +147,62 @@ func TestReviewedEpisodeIsKeptWhenRelatedFilesNeedReview(t *testing.T) {
 	}
 	if files[1].Status != media.Review || len(files[1].Candidates) != 2 {
 		t.Errorf("related episode = %#v, want review", files[1])
+	}
+}
+
+// newGhostsMatcher serves three series named Ghosts, each with two episodes.
+// A search is ambiguous, and season requests fail while down is set.
+func newGhostsMatcher(t *testing.T, down *atomic.Bool) *Matcher {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		var id int
+		if request.URL.Path == "/search/tv" {
+			_, _ = writer.Write([]byte(`{"results":[{"id":5,"name":"Ghosts"},{"id":8,"name":"Ghosts"},{"id":9,"name":"Ghosts"}]}`))
+		} else if down.Load() {
+			http.NotFound(writer, request)
+		} else if strings.HasSuffix(request.URL.Path, "/season/1") {
+			_, _ = writer.Write([]byte(`{"episodes":[
+				{"name":"One","season_number":1,"episode_number":1},
+				{"name":"Two","season_number":1,"episode_number":2}
+			]}`))
+		} else if _, err := fmt.Sscanf(request.URL.Path, "/tv/%d", &id); err == nil {
+			_, _ = fmt.Fprintf(writer, `{"id":%d,"name":"Ghosts"}`, id)
+		} else {
+			http.NotFound(writer, request)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+}
+
+func mediaFiles(paths ...string) []media.File {
+	files := make([]media.File, len(paths))
+	for index, path := range paths {
+		files[index] = media.File{Path: path, Parsed: media.Parse(path)}
+	}
+	return files
+}
+
+func checkSeries(t *testing.T, step string, files []media.File, ids ...int) {
+	t.Helper()
+	for index, id := range ids {
+		if files[index].Status != media.Ready || files[index].Candidate.ID != id {
+			t.Errorf("%s: %s is %s with series %d (%s), want ready with %d", step, files[index].Path,
+				files[index].Status, files[index].Candidate.ID, files[index].Message, id)
+		}
+	}
+}
+
+func TestMatchFollowsTheOwnIDOfARelatedEpisode(t *testing.T) {
+	engine := newGhostsMatcher(t, new(atomic.Bool))
+	for range 20 {
+		files := engine.Match(context.Background(), mediaFiles(
+			filepath.Join("a", "Ghosts.S01E01.mkv"), filepath.Join("b {tmdb-5}", "Ghosts.S01E02.mkv"),
+		), settings.Defaults())
+		if files[0].Status != media.Review {
+			t.Fatalf("ambiguous episode = %s, want review", files[0].Status)
+		}
+		checkSeries(t, "match", files[1:], 5)
 	}
 }

@@ -36,6 +36,7 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 	var movieIndices []int
 	var hintedIndices []int
 	var reviewedIndices []int
+	settled := make(map[int]bool) // files whose title does not come from a search
 	grouped := make(map[int]bool)
 	for index := range files {
 		if files[index].Imported || files[index].Status == media.Unsupported {
@@ -43,10 +44,12 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 		}
 		if files[index].Reviewed {
 			reviewedIndices = append(reviewedIndices, index)
+			settled[index] = true
 			continue
 		}
 		if _, ok := media.IDHint(files[index].Path); ok {
 			hintedIndices = append(hintedIndices, index)
+			settled[index] = true
 			continue
 		}
 		if files[index].Parsed.Kind == media.Episode {
@@ -60,22 +63,6 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 			continue
 		}
 		movieIndices = append(movieIndices, index)
-	}
-
-	for _, index := range hintedIndices {
-		wait.Add(1)
-		go func(index int) {
-			defer wait.Done()
-			withLimit(ctx, semaphore, func() {
-				identifier, _ := media.IDHint(files[index].Path)
-				candidate, err := matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
-				if err != nil {
-					setError(&files[index], err)
-					return
-				}
-				files[index] = matcher.Resolve(ctx, files[index], candidate, options)
-			})
-		}(index)
 	}
 
 	for _, index := range movieIndices {
@@ -106,7 +93,7 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 					var members []int
 					members, others = splitByCandidate(files, indices, titled[0], selected)
 					for _, index := range members {
-						if files[index].Reviewed {
+						if settled[index] {
 							continue
 						}
 						files[index].Parsed.Query = matchedParsed.Query
@@ -117,7 +104,7 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 					}
 				} else {
 					for _, index := range titled {
-						if files[index].Reviewed {
+						if settled[index] {
 							continue
 						}
 						files[index].Candidates = candidates
@@ -139,7 +126,22 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 
 	wait.Wait()
 
-	// Groups read their reviewed members, so these change only once groups are done.
+	// Groups read their settled members, so these change only once groups are done.
+	for _, index := range hintedIndices {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			withLimit(ctx, semaphore, func() {
+				identifier, _ := media.IDHint(files[index].Path)
+				candidate, err := matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
+				if err != nil {
+					setError(&files[index], err)
+					return
+				}
+				files[index] = matcher.Resolve(ctx, files[index], candidate, options)
+			})
+		}(index)
+	}
 	for _, index := range reviewedIndices {
 		wait.Add(1)
 		go func(index int) {
