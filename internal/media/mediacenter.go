@@ -12,15 +12,32 @@ import (
 type mediaCenter struct {
 	name, label string
 	tag         string // of provider and ID
-	chain       bool   // writes S01E01E02E03 rather than S01E01-E03
+
+	// The rest shapes TV names after the examples of the server's own guide.
+	seasonDigits int
+	plainSeries  bool   // no year in the filename
+	lowerNumber  bool   // s01e02
+	beforeNumber string // separates the series from S01E02
+	beforeTitle  string // separates the episode title; without it there is none
 }
 
 var mediaCenters = []mediaCenter{
-	{name: "plex", label: "Plex", tag: "{%s-%d}"},
-	// Kodi only reads episode ranges since version 22, and chains in all.
-	{name: "kodi", label: "Kodi", tag: "{%s=%d}", chain: true},
-	{name: "emby", label: "Emby", tag: "[%sid=%d]"},
-	{name: "jellyfin", label: "Jellyfin", tag: "[%sid-%d]"},
+	{
+		name: "plex", label: "Plex", tag: "{%s-%d}",
+		seasonDigits: 2, lowerNumber: true, beforeNumber: " - ", beforeTitle: " - ",
+	},
+	{
+		name: "kodi", label: "Kodi", tag: "{%s=%d}",
+		seasonDigits: 2, beforeNumber: " ",
+	},
+	{
+		name: "emby", label: "Emby", tag: "[%sid=%d]",
+		seasonDigits: 1, plainSeries: true, beforeNumber: " - ", beforeTitle: " - ",
+	},
+	{
+		name: "jellyfin", label: "Jellyfin", tag: "[%sid-%d]",
+		seasonDigits: 2, beforeNumber: " ", beforeTitle: " ",
+	},
 }
 
 // mediaCenterIDSuffix follows the name of a helper that adds the ID tag.
@@ -86,19 +103,23 @@ func mediaCenterLayout(helper string, candidate Candidate) (folders []string, na
 	if candidate.Episode <= 0 {
 		return nil, "", fmt.Errorf("episode number is required")
 	}
-	title, err := libraryTitle(candidate, "")
+	series := candidate
+	if center.plainSeries {
+		series.SeriesYear = 0
+	}
+	title, err := libraryTitle(series, "")
 	if err != nil {
 		return nil, "", err
 	}
-	episodes := episodeNumbers(candidate)
-	if center.chain {
-		episodes = episodeChain(candidate)
+	number := fmt.Sprintf("S%02dE%s", candidate.Season, episodeNumbers(candidate))
+	if center.lowerNumber {
+		number = strings.ToLower(number)
 	}
-	name = fmt.Sprintf("%s - S%02dE%s", title, candidate.Season, episodes)
-	if candidate.EpisodeTitle != "" {
-		name += " - " + candidate.EpisodeTitle
+	name = title + center.beforeNumber + number
+	if candidate.EpisodeTitle != "" && center.beforeTitle != "" {
+		name += center.beforeTitle + candidate.EpisodeTitle
 	}
-	return []string{folder, fmt.Sprintf("Season %02d", candidate.Season)}, name, nil
+	return []string{folder, fmt.Sprintf("Season %0*d", center.seasonDigits, candidate.Season)}, name, nil
 }
 
 func mediaCenterName(helper string, candidate Candidate) (string, error) {

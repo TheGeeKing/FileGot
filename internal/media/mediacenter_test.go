@@ -23,9 +23,12 @@ func with(candidate Candidate, change func(*Candidate)) Candidate {
 // The documented layouts: README.md shows the same paths.
 func TestMediaCenterLayouts(t *testing.T) {
 	const (
-		movie   = "Dune Part Two (2024)"
-		show    = "The Last of Us (2023)"
-		episode = "/Season 01/The Last of Us (2023) - S01E03 - Long, Long Time.mkv"
+		movie    = "Dune Part Two (2024)"
+		show     = "The Last of Us (2023)"
+		plex     = "/Season 01/The Last of Us (2023) - s01e03 - Long, Long Time.mkv"
+		kodi     = "/Season 01/The Last of Us (2023) S01E03.mkv"
+		emby     = "/Season 1/The Last of Us - S01E03 - Long, Long Time.mkv"
+		jellyfin = "/Season 01/The Last of Us (2023) S01E03 Long, Long Time.mkv"
 	)
 	for _, test := range []struct {
 		pattern   string
@@ -40,14 +43,14 @@ func TestMediaCenterLayouts(t *testing.T) {
 		{"{kodi.id}", centerMovie, movie + " {tmdb=438631}/" + movie + " {tmdb=438631}.mkv"},
 		{"{emby.id}", centerMovie, movie + " [tmdbid=438631]/" + movie + " [tmdbid=438631].mkv"},
 		{"{jellyfin.id}", centerMovie, movie + " [tmdbid-438631]/" + movie + " [tmdbid-438631].mkv"},
-		{"{plex}", centerEpisode, show + episode},
-		{"{kodi}", centerEpisode, show + episode},
-		{"{emby}", centerEpisode, show + episode},
-		{"{jellyfin}", centerEpisode, show + episode},
-		{"{plex.id}", centerEpisode, show + " {tmdb-100088}" + episode},
-		{"{kodi.id}", centerEpisode, show + " {tmdb=100088}" + episode},
-		{"{emby.id}", centerEpisode, show + " [tmdbid=100088]" + episode},
-		{"{jellyfin.id}", centerEpisode, show + " [tmdbid-100088]" + episode},
+		{"{plex}", centerEpisode, show + plex},
+		{"{kodi}", centerEpisode, show + kodi},
+		{"{emby}", centerEpisode, show + emby},
+		{"{jellyfin}", centerEpisode, show + jellyfin},
+		{"{plex.id}", centerEpisode, show + " {tmdb-100088}" + plex},
+		{"{kodi.id}", centerEpisode, show + " {tmdb=100088}" + kodi},
+		{"{emby.id}", centerEpisode, show + " [tmdbid=100088]" + emby},
+		{"{jellyfin.id}", centerEpisode, show + " [tmdbid-100088]" + jellyfin},
 	} {
 		t.Run(string(test.candidate.Kind)+test.pattern, func(t *testing.T) {
 			if err := ValidateAdvancedPattern(test.candidate.Kind, test.pattern); err != nil {
@@ -81,23 +84,28 @@ func assertLayout(t *testing.T, pattern string, candidate Candidate, want string
 func TestMediaCenterOptionalMetadata(t *testing.T) {
 	assertLayout(t, "{plex}", Candidate{Kind: Movie, Title: "Dune"}, "Dune/Dune.mkv")
 	assertLayout(t, "{jellyfin}", Candidate{Kind: Episode, Title: "Show", Season: 10, Episode: 2},
-		"Show/Season 10/Show - S10E02.mkv")
+		"Show/Season 10/Show S10E02.mkv")
 	// Season 0 holds the specials.
-	assertLayout(t, "{emby}", Candidate{Kind: Episode, Title: "Show", SeriesYear: 2020, Episode: 1, EpisodeTitle: "Pilot"},
-		"Show (2020)/Season 00/Show (2020) - S00E01 - Pilot.mkv")
+	special := Candidate{Kind: Episode, Title: "Show", SeriesYear: 2020, Episode: 1, EpisodeTitle: "Pilot"}
+	assertLayout(t, "{plex}", special, "Show (2020)/Season 00/Show (2020) - s00e01 - Pilot.mkv")
+	assertLayout(t, "{kodi}", special, "Show (2020)/Season 00/Show (2020) S00E01.mkv")
+	assertLayout(t, "{emby}", special, "Show (2020)/Season 0/Show - S00E01 - Pilot.mkv")
+	assertLayout(t, "{jellyfin}", special, "Show (2020)/Season 00/Show (2020) S00E01 Pilot.mkv")
 }
 
 func TestMediaCenterMultiEpisodeFiles(t *testing.T) {
 	consecutive := with(centerEpisode, func(c *Candidate) { c.Episodes, c.EpisodeTitle = []int{3, 4, 5}, "" })
 	separate := with(centerEpisode, func(c *Candidate) { c.Episodes, c.EpisodeTitle = []int{3, 5}, "" })
-	const folder = "The Last of Us (2023)/Season 01/The Last of Us (2023) - "
-	for _, helper := range []string{"{plex}", "{emby}", "{jellyfin}"} {
-		assertLayout(t, helper, consecutive, folder+"S01E03-E05.mkv")
-		assertLayout(t, helper, separate, folder+"S01E03E05.mkv")
+	const show = "The Last of Us (2023)/"
+	for helper, want := range map[string][2]string{
+		"{plex}":     {"Season 01/The Last of Us (2023) - s01e03-e05.mkv", "Season 01/The Last of Us (2023) - s01e03e05.mkv"},
+		"{kodi}":     {"Season 01/The Last of Us (2023) S01E03-E05.mkv", "Season 01/The Last of Us (2023) S01E03E05.mkv"},
+		"{emby}":     {"Season 1/The Last of Us - S01E03-E05.mkv", "Season 1/The Last of Us - S01E03E05.mkv"},
+		"{jellyfin}": {"Season 01/The Last of Us (2023) S01E03-E05.mkv", "Season 01/The Last of Us (2023) S01E03E05.mkv"},
+	} {
+		assertLayout(t, helper, consecutive, show+want[0])
+		assertLayout(t, helper, separate, show+want[1])
 	}
-	// Kodi only reads ranges since version 22.
-	assertLayout(t, "{kodi}", consecutive, folder+"S01E03E04E05.mkv")
-	assertLayout(t, "{kodi}", separate, folder+"S01E03E05.mkv")
 }
 
 func TestMediaCenterSanitizesEverySegment(t *testing.T) {
@@ -113,7 +121,7 @@ func TestMediaCenterSanitizesEverySegment(t *testing.T) {
 		"Monsters, Inc. {tmdb-7}/Monsters, Inc. {tmdb-7}.mkv")
 	assertLayout(t, "{plex}",
 		Candidate{Kind: Episode, Title: "a/../b", Season: 1, Episode: 1, EpisodeTitle: `..\c`},
-		"a .. b/Season 01/a .. b - S01E01 - .. c.mkv")
+		"a .. b/Season 01/a .. b - s01e01 - .. c.mkv")
 }
 
 func TestMediaCenterKeepsYearAndIDOfLongTitle(t *testing.T) {
@@ -122,7 +130,7 @@ func TestMediaCenterKeepsYearAndIDOfLongTitle(t *testing.T) {
 	assertLayout(t, "{plex.id}", Candidate{ID: 1234567, Kind: Movie, Title: long, Year: 1999}, name+"/"+name+".mkv")
 
 	episode, err := FormatAdvanced("{kodi}", "a.mkv", Candidate{Kind: Episode, Title: long, SeriesYear: 1999, Season: 2, Episode: 3})
-	if err != nil || !strings.HasSuffix(episode, " (1999) - S02E03.mkv") {
+	if err != nil || !strings.HasSuffix(episode, " (1999) S02E03.mkv") {
 		t.Fatalf("name = %q, %v", episode, err)
 	}
 }

@@ -243,7 +243,7 @@ func TestOrganizeUsesMediaCenterLayouts(t *testing.T) {
 	}
 	for index, want := range []string{
 		filepath.Join(movieRoot, "Dune (2021) {tmdb-1}", "Dune (2021) {tmdb-1}.mkv"),
-		filepath.Join(tvRoot, "Show (2020) [tmdbid-2]", "Season 01", "Show (2020) - S01E02.mkv"),
+		filepath.Join(tvRoot, "Show (2020) [tmdbid-2]", "Season 01", "Show (2020) S01E02.mkv"),
 	} {
 		if operations[index].To != want {
 			t.Errorf("destination %d = %s, want %s", index, operations[index].To, want)
@@ -312,7 +312,7 @@ func TestRenameWithMediaCenterCreatesNoFolder(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	want := []string{"Dune (2021) {tmdb-1}.mkv", "Movies", "Show (2020) - S01E02.mkv", "TV"}
+	want := []string{"Dune (2021) {tmdb-1}.mkv", "Movies", "Show (2020) S01E02.mkv", "TV"}
 	if !slices.Equal(names, want) {
 		t.Errorf("folder holds %q, want %q", names, want)
 	}

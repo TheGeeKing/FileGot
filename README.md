@@ -108,35 +108,47 @@ Movies, below the movie library:
 | `{emby.id}` | `Dune (2021) [tmdbid=438631]/Dune (2021) [tmdbid=438631].ext` |
 | `{jellyfin.id}` | `Dune (2021) [tmdbid-438631]/Dune (2021) [tmdbid-438631].ext` |
 
-TV, below the TV library. Every file is named
-`Series (2020) - S01E02 - Episode Title.ext`; the ID is only on the series folder:
+TV, below the TV library:
 
-| Template | Organize folders |
+| Template | Organize destination |
 | --- | --- |
-| `{plex}` `{kodi}` `{emby}` `{jellyfin}` | `Series (2020)/Season 01/` |
-| `{plex.id}` | `Series (2020) {tmdb-123}/Season 01/` |
-| `{kodi.id}` | `Series (2020) {tmdb=123}/Season 01/` |
-| `{emby.id}` | `Series (2020) [tmdbid=123]/Season 01/` |
-| `{jellyfin.id}` | `Series (2020) [tmdbid-123]/Season 01/` |
+| `{plex}` | `Series (2020)/Season 01/Series (2020) - s01e02 - Episode Title.ext` |
+| `{kodi}` | `Series (2020)/Season 01/Series (2020) S01E02.ext` |
+| `{emby}` | `Series (2020)/Season 1/Series - S01E02 - Episode Title.ext` |
+| `{jellyfin}` | `Series (2020)/Season 01/Series (2020) S01E02 Episode Title.ext` |
+
+With `.id`, only the series folder changes:
+
+| Template | Series folder |
+| --- | --- |
+| `{plex.id}` | `Series (2020) {tmdb-123}` |
+| `{kodi.id}` | `Series (2020) {tmdb=123}` |
+| `{emby.id}` | `Series (2020) [tmdbid=123]` |
+| `{jellyfin.id}` | `Series (2020) [tmdbid-123]` |
 
 - **Rename** only uses the filename and never creates folders.
 - The configured library folder takes the place of FileBot's `Movies` or
   `TV Shows` root folder.
 - An unknown year or episode title is left out. A missing season number, episode
-  number or ID is an error. Specials go in `Season 00`.
-- A file with episodes 1 to 3 is named `S01E01-E03`, or `S01E01E02E03` with
-  `{kodi}`, since Kodi only reads ranges from version 22 on.
-- Kodi may ignore the ID, depending on its version and scraper, above all for TV.
+  number or ID is an error. Specials go in `Season 00`, or `Season 0`
+  with `{emby}`.
+- A file with episodes 1 to 3 is numbered `S01E01-E03`. Kodi reads such ranges
+  from version 22 on.
+- Kodi reads IDs from version 21 on, if its scraper supports them.
 - Text, bindings and methods around a helper only change the filename:
   `{plex}{" - $vf"}` gives `Dune (2021)/Dune (2021) - 1080p.ext`. Inside quotes,
   write `${plex.id}`. The helper chooses the folders even in an unused branch of
   a condition, so a template can only use one.
 
-The layouts follow the naming guides of
-[Plex](https://support.plex.tv/articles/naming-and-organizing-your-movie-media-files/),
-[Kodi](https://kodi.wiki/view/Naming_video_files),
-[Emby](https://emby.media/support/articles/Movie-Naming.html) and
-[Jellyfin](https://jellyfin.org/docs/general/server/media/movies/).
+The layouts follow each server's own naming guides:
+Plex ([movies](https://support.plex.tv/articles/naming-and-organizing-your-movie-media-files/),
+[TV](https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/)),
+Kodi ([movies](https://kodi.wiki/view/Naming_video_files/Movies),
+[TV](https://kodi.wiki/view/Naming_video_files/Episodes)),
+Emby ([movies](https://emby.media/support/articles/Movie-Naming.html),
+[TV](https://emby.media/support/articles/TV-Naming.html)) and
+Jellyfin ([movies](https://jellyfin.org/docs/general/server/media/movies/),
+[TV](https://jellyfin.org/docs/general/server/media/shows/)).
 
 ## Safety
 
