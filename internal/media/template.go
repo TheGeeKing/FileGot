@@ -30,7 +30,9 @@ type templateData struct {
 	SxE          string
 	S00E00       string
 	EpisodeTitle string
-	TMDBID       string
+	TMDBID       string // empty for a match of another provider
+	Provider     string
+	ProviderID   string
 	PrimaryTitle string
 	Technical    map[string]string
 	Media        map[string]string
@@ -129,6 +131,20 @@ var fileBotBindings = map[Kind][]fileBotBinding{
 		},
 		{
 			AdvancedTemplateSyntax: AdvancedTemplateSyntax{
+				Name: "provider", Syntax: "{provider}", Description: "Metadata provider of the match",
+				Example: "tmdb", ReturnType: "String",
+			},
+			field: "Provider",
+		},
+		{
+			AdvancedTemplateSyntax: AdvancedTemplateSyntax{
+				Name: "provider_id", Syntax: "{provider_id}", Description: "Movie ID of that provider",
+				Example: "438631", ReturnType: "Integer",
+			},
+			field: "ProviderID",
+		},
+		{
+			AdvancedTemplateSyntax: AdvancedTemplateSyntax{
 				Name: "y", Syntax: "{y}", Description: "Release year",
 				Example: "2024", ReturnType: "Integer",
 			},
@@ -198,6 +214,20 @@ var fileBotBindings = map[Kind][]fileBotBinding{
 				Example: "100088", ReturnType: "Integer",
 			},
 			field: "TMDBID",
+		},
+		{
+			AdvancedTemplateSyntax: AdvancedTemplateSyntax{
+				Name: "provider", Syntax: "{provider}", Description: "Metadata provider of the match",
+				Example: "tmdb", ReturnType: "String",
+			},
+			field: "Provider",
+		},
+		{
+			AdvancedTemplateSyntax: AdvancedTemplateSyntax{
+				Name: "provider_id", Syntax: "{provider_id}", Description: "Series ID of that provider",
+				Example: "100088", ReturnType: "Integer",
+			},
+			field: "ProviderID",
 		},
 		{
 			AdvancedTemplateSyntax: AdvancedTemplateSyntax{
@@ -1958,10 +1988,14 @@ func namingData(candidate Candidate, technical mediainfo.Metadata) templateData 
 	}
 	data := templateData{
 		Name: candidate.Title, Year: number(year),
-		TMDBID: number(candidate.ID), PrimaryTitle: candidate.OriginalTitle,
-		Technical: technical.Bindings, Media: technical.Media, Video: technical.Video,
+		Provider: candidate.Provider.Key(), ProviderID: number(candidate.ID),
+		PrimaryTitle: candidate.OriginalTitle,
+		Technical:    technical.Bindings, Media: technical.Media, Video: technical.Video,
 		Audio: technical.Audio, Text: technical.Text, Chapters: technical.Chapters,
 		Image: technical.Image, Menu: technical.Menu,
+	}
+	if candidate.Provider == ProviderTMDB {
+		data.TMDBID = data.ProviderID
 	}
 	data.NameYear = data.Name
 	if data.Year != "" {
@@ -2062,6 +2096,9 @@ func required(binding string, value any) (string, error) {
 	rendered, err := text(value)
 	if err != nil {
 		return "", fmt.Errorf("render binding %s: %w", binding, err)
+	}
+	if rendered == "" && binding == "tmdbid" {
+		return "", tmdbOnly("{tmdbid}")
 	}
 	if rendered == "" {
 		return "", fmt.Errorf("binding %s is unavailable", binding)

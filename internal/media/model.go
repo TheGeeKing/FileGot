@@ -38,6 +38,7 @@ type Parsed struct {
 }
 
 type Candidate struct {
+	Provider             Provider // the source of ID
 	ID                   int
 	Kind                 Kind
 	Title                string
@@ -63,10 +64,11 @@ type Candidate struct {
 	Actors               []string
 }
 
-// TitleID identifies a TMDB movie or series.
+// TitleID identifies a movie or series of one provider.
 type TitleID struct {
-	ID   int
-	Kind Kind
+	Provider Provider
+	ID       int
+	Kind     Kind
 }
 
 type File struct {

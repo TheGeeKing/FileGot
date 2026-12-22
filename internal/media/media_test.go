@@ -577,7 +577,7 @@ func TestAdvancedTemplateCompletions(t *testing.T) {
 		},
 		{
 			name: "binding prefix", kind: Movie, pattern: "prefix {pr} suffix", cursor: 10,
-			want: []string{"primaryTitle"}, replacement: [2]int{8, 10},
+			want: []string{"primaryTitle", "provider", "provider_id"}, replacement: [2]int{8, 10},
 		},
 		{
 			name: "binding suffix", kind: Movie, pattern: "{primaryTitle}", cursor: 4,

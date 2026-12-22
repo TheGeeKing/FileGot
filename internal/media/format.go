@@ -17,11 +17,11 @@ var (
 
 var allowedTokens = map[Kind]map[string]struct{}{
 	Movie: {
-		"{title}": {}, "{year}": {}, "{tmdb_id}": {},
+		"{title}": {}, "{year}": {}, "{tmdb_id}": {}, "{provider}": {}, "{provider_id}": {},
 	},
 	Episode: {
 		"{series}": {}, "{series_year}": {}, "{season}": {}, "{episode}": {},
-		"{episode_title}": {}, "{tmdb_id}": {},
+		"{episode_title}": {}, "{tmdb_id}": {}, "{provider}": {}, "{provider_id}": {},
 	},
 }
 
@@ -47,11 +47,16 @@ func Format(pattern, originalPath string, candidate Candidate) (string, error) {
 	if err := ValidatePattern(candidate.Kind, pattern); err != nil {
 		return "", err
 	}
+	if candidate.Provider != ProviderTMDB && strings.Contains(pattern, "{tmdb_id}") {
+		return "", tmdbOnly("{tmdb_id}")
+	}
 
 	values := map[string]string{
 		"{title}":         candidate.Title,
 		"{year}":          number(candidate.Year),
 		"{tmdb_id}":       number(candidate.ID),
+		"{provider}":      candidate.Provider.Key(),
+		"{provider_id}":   number(candidate.ID),
 		"{series}":        candidate.Title,
 		"{series_year}":   number(candidate.SeriesYear),
 		"{season}":        fmt.Sprintf("%02d", candidate.Season),
@@ -73,6 +78,12 @@ func Format(pattern, originalPath string, candidate Candidate) (string, error) {
 	}
 
 	return finishName(name, originalPath)
+}
+
+// tmdbOnly refuses a TMDB token for a match of another provider, whose ID must
+// not pass for a TMDB one.
+func tmdbOnly(token string) error {
+	return fmt.Errorf("%s is only available for TMDB matches; use {provider_id} for any provider", token)
 }
 
 // episodeNumbers renders the episodes of a file without the leading E: "03",
