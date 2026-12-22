@@ -54,6 +54,9 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
+			if target, linkErr := os.Readlink(path); linkErr == nil {
+				return nil, fmt.Errorf("%s is a link to %s, which cannot be opened: %w", path, target, err)
+			}
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		if !info.IsDir() {
@@ -63,7 +66,7 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			continue
 		}
 
-		root := filepath.Clean(path)
+		root := followedRoot(path)
 		err = filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -83,11 +86,22 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return add(current)
 		})
 		if err != nil {
-			return nil, fmt.Errorf("scan %s: %w", root, err)
+			return nil, fmt.Errorf("scan %s: %w", path, err)
 		}
 	}
 
 	return files, nil
+}
+
+// followedRoot returns path in the form that makes WalkDir follow it if it is a
+// link or a junction: with a trailing separator. Links below it are not followed,
+// so a scan cannot loop.
+func followedRoot(path string) string {
+	root := filepath.Clean(path)
+	if !os.IsPathSeparator(root[len(root)-1]) {
+		root += string(filepath.Separator)
+	}
+	return root
 }
 
 func IsVideo(path string) bool {
