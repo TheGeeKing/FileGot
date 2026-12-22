@@ -1450,10 +1450,13 @@ func TestSavedNamingClearsNamingErrors(t *testing.T) {
 
 	// The media cannot be probed, so a template that needs it fails.
 	save(settings.NamingAdvanced, "{n} {vf}")
-	for _, file := range application.files {
+	for _, file := range application.files[:2] {
 		if file.Status != media.Error || file.Message == "" {
 			t.Fatalf("row should report the naming error: %#v", file)
 		}
+	}
+	if file := application.files[2]; !file.IsExpectedEpisode() {
+		t.Fatalf("expected episode has no media to probe: %#v", file)
 	}
 
 	save(settings.NamingSimple, "{n}")
