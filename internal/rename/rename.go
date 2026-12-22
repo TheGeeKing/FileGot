@@ -1,6 +1,7 @@
 package rename
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -68,6 +69,8 @@ type Manager struct {
 	setTimes    func(path string, modified, created time.Time) error
 	// lockWait is how long to wait for another process to finish.
 	lockWait time.Duration
+	// ctx cancels operations; nil never does. See WithContext.
+	ctx context.Context
 	// applied is the batch that Apply completed last, for ApplyDates.
 	applied string
 }
@@ -298,6 +301,9 @@ func (manager *Manager) execute(stored history) error {
 		return errors.Join(err, manager.abort(stored))
 	}
 	for _, operation := range stored.Pending.Ops {
+		if err := manager.cancelled(); err != nil {
+			return errors.Join(err, manager.abort(stored))
+		}
 		if err := manager.rename(operation.From, operation.Temp); err != nil {
 			return errors.Join(fmt.Errorf("stage %s: %w", operation.From, err), manager.abort(stored))
 		}
@@ -310,6 +316,9 @@ func (manager *Manager) execute(stored history) error {
 		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.abort(stored))
 	}
 	for _, operation := range stored.Pending.Ops {
+		if err := manager.cancelled(); err != nil {
+			return errors.Join(err, manager.abort(stored))
+		}
 		// Every source is staged, so whatever is there now appeared meanwhile.
 		if exists(operation.To) {
 			return errors.Join(fmt.Errorf("destination already exists: %s", operation.To), manager.abort(stored))

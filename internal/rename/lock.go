@@ -31,6 +31,9 @@ func (manager *Manager) lock() (release func(), err error) {
 		if !errors.Is(err, ErrBusy) {
 			return nil, fmt.Errorf("lock rename history: %w", err)
 		}
+		if err := manager.cancelled(); err != nil {
+			return nil, err
+		}
 		if time.Now().After(deadline) {
 			return nil, ErrBusy
 		}

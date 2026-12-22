@@ -61,6 +61,9 @@ func TestRunningRenameIsNotAnInterruptedOne(t *testing.T) {
 			if other.HasPendingRecovery() {
 				t.Error("recovery is offered for a rename that is still running")
 			}
+			if _, _, err := other.Interrupted(); !errors.Is(err, ErrBusy) {
+				t.Errorf("Interrupted() = %v, want ErrBusy", err)
+			}
 			for name, err := range map[string]error{
 				"Recover": other.Recover(),
 				"Apply":   other.Apply(otherOperations),
@@ -106,6 +109,7 @@ func TestReadingCreatesNothing(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "FileGot")
 	manager := NewManager(filepath.Join(config, "history.json"))
 	manager.HasPendingRecovery()
+	_, _, _ = manager.Interrupted()
 	_, _ = manager.History()
 	_ = manager.Check(nil)
 	if _, err := os.Stat(config); !os.IsNotExist(err) {
