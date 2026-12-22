@@ -1272,19 +1272,22 @@ func (application *Application) pairExpected(localIndex, expectedIndex int) erro
 	}
 
 	options := application.settings.Load()
+	var released []media.File
 	if local.IsEpisodePairing() {
 		restored, err := unpairedExpected(local, options)
 		if err != nil {
 			return err
 		}
-		application.files = append(application.files, restored)
+		released = append(released, restored)
 	}
 	paired, err := pairEpisode(local, expected, options)
 	if err != nil {
 		return err
 	}
+	// Nothing can fail from here, so a failed change leaves the list as it was.
 	application.files[localIndex] = paired
 	application.files = append(application.files[:expectedIndex], application.files[expectedIndex+1:]...)
+	application.files = append(application.files, released...)
 	return nil
 }
 
