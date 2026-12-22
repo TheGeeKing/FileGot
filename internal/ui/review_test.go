@@ -244,3 +244,17 @@ func TestReviewFailureKeepsParsedFile(t *testing.T) {
 		t.Fatalf("file = %s, parsed %#v, want an error and %#v", file.Status, file.Parsed, movie)
 	}
 }
+
+func TestReviewPrefillsNumbersOfPairedMovieFile(t *testing.T) {
+	application, _ := openManualReview(t, media.File{
+		Path: "Show finale.mkv", Imported: true, Status: media.Ready,
+		Parsed: media.Parsed{Kind: media.Movie, Query: "Show finale", Season: 2, Episode: 3},
+	})
+	chooseReviewType(t, application, "TV series")
+
+	season, episode := reviewEntry(t, application, "Season").Text, reviewEntry(t, application, "Episode").Text
+
+	if season != "2" || episode != "3" {
+		t.Fatalf("season %q, episode %q, want 2 and 3", season, episode)
+	}
+}

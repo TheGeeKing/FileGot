@@ -1673,7 +1673,7 @@ func (application *Application) reviewSelected() {
 		seasonEntry, episodeEntry := widget.NewEntry(), widget.NewEntry()
 		if file.Parsed.ShowEpisode > 0 {
 			episodeEntry.SetPlaceHolder(fmt.Sprintf("E%02d", file.Parsed.ShowEpisode))
-		} else if file.Parsed.Kind == media.Episode {
+		} else if file.Parsed.Kind == media.Episode || file.Parsed.Episode > 0 {
 			seasonEntry.SetText(strconv.Itoa(file.Parsed.Season))
 			episodeEntry.SetText(optionalNumber(file.Parsed.Episode))
 		}
