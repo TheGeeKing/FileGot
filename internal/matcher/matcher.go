@@ -156,16 +156,18 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 }
 
 // refreshReviewed applies the current settings, such as the language, to the
-// match chosen in Review. A failure leaves the file as it was.
+// match chosen in Review. A failure only leaves a message on the file.
 func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, options settings.Settings) media.File {
 	parsed := file.Parsed
 	parsed.Kind = file.Reviewed.Kind
 	candidate, err := matcher.Lookup(ctx, parsed, file.Reviewed.ID, options)
 	if err != nil {
+		file.Message = "could not refresh the reviewed match: " + err.Error()
 		return file
 	}
 	refreshed := matcher.Resolve(ctx, file, candidate, options)
 	if refreshed.Status != media.Ready {
+		file.Message = "could not refresh the reviewed match: " + refreshed.Message
 		return file
 	}
 	return refreshed

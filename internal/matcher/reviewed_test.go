@@ -73,6 +73,16 @@ func TestRematchKeepsReviewedMovie(t *testing.T) {
 	options.Language = "de-DE"
 	files = engine.Match(ctx, files, options)
 	check("rematch while TMDB fails", 1, "Collision (1996).mkv")
+	if !strings.Contains(files[0].Message, "could not refresh the reviewed match") {
+		t.Errorf("message = %q, want the failure", files[0].Message)
+	}
+
+	down.Store(false)
+	files = engine.Match(ctx, files, options)
+	check("rematch once TMDB is back", 1, "Crash (1996).mkv")
+	if files[0].Message != "" {
+		t.Errorf("message = %q, want none", files[0].Message)
+	}
 }
 
 func TestReviewedEpisodeIsKeptAndStillHelpsRelatedFiles(t *testing.T) {
@@ -263,8 +273,8 @@ func TestFailedReviewKeepsTheChosenSeries(t *testing.T) {
 	down.Store(false)
 	files = engine.Match(ctx, files, options)
 	checkSeries(t, "rematch", files, 9, 9)
-	if files[2].Status != media.Error {
-		t.Errorf("missing episode = %s, want error", files[2].Status)
+	if files[2].Status != media.Error || !strings.Contains(files[2].Message, "no episode 3") {
+		t.Errorf("missing episode = %s (%s), want its current error", files[2].Status, files[2].Message)
 	}
 }
 
