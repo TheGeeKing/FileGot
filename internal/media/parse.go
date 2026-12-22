@@ -265,17 +265,19 @@ func joinTitle(words []string, beforeYear int) string {
 // isAmbiguousTag reports whether words[i] is a release tag that could also be a
 // title word. It is one after the release year, when written like a tag (MULTi,
 // or WEB in a name that is not all capitals), or when another tag follows it.
+// Titles hardly ever have Multi after another word, so there it is always one.
 func isAmbiguousTag(words []string, i, beforeYear int) bool {
 	word := words[i]
-	if _, found := ambiguousTags[strings.ToLower(word)]; !found {
+	normalized := strings.ToLower(word)
+	if _, found := ambiguousTags[normalized]; !found {
 		return false
 	}
-	if beforeYear != noYear && i >= beforeYear {
+	if beforeYear != noYear && i >= beforeYear || normalized == "multi" && i > 0 {
 		return true
 	}
 	if isUpperToken(word) {
 		title := strings.Join(words[:i], "")
-		if beforeYear == noYear || title != strings.ToUpper(title) {
+		if beforeYear == noYear || title != "" && !isUpperToken(title) {
 			return true
 		}
 	} else if word[1:] != strings.ToLower(word[1:]) {

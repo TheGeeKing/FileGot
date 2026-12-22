@@ -49,6 +49,12 @@ func TestParseStripsReleaseTagsThatAreAlsoTitleWords(t *testing.T) {
 		{path: "Movie.Dual.Audio.1080p.mkv", query: "Movie"},
 		{path: "Movie.Multi.French.1080p.mkv", query: "Movie"},
 		{path: "1917.WEB-DL.mkv", query: "1917"},
+		{path: "300.MULTI.2006.1080p.mkv", query: "300", year: 2006},
+		{path: "1917.MULTI.2019.mkv", query: "1917", year: 2019},
+		{path: "IT.MULTI.2017.mkv", query: "IT", year: 2017},
+		{path: "300.WEB.2006.mkv", query: "300", year: 2006},
+		{path: "Movie.Multi.2020.1080p.mkv", query: "Movie", year: 2020},
+		{path: "Show.Multi.S01E01.mkv", query: "Show"},
 		{path: "Show.WEB.S01E01.mkv", query: "Show"},
 		{path: filepath.Join("Show", "WEB-DL", "S01E01.mkv"), query: "Show"},
 	}
