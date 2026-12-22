@@ -49,6 +49,7 @@ type Candidate struct {
 	Season               int
 	Episode              int
 	Episodes             []int // set when one file holds several episodes
+	ShowEpisode          int   // lookup key of an imported episode, never used for naming
 	EpisodeTMDBID        int
 	EpisodeTitle         string
 	OriginalEpisodeTitle string
@@ -62,9 +63,16 @@ type Candidate struct {
 	Actors               []string
 }
 
+// TitleID identifies a TMDB movie or series.
+type TitleID struct {
+	ID   int
+	Kind Kind
+}
+
 type File struct {
 	Path            string
 	Imported        bool
+	Reviewed        TitleID // chosen in Review, if any; Match must keep it
 	Parsed          Parsed
 	Candidate       Candidate
 	Candidates      []Candidate
@@ -73,6 +81,9 @@ type File struct {
 	Message         string
 	Technical       mediainfo.Metadata
 	MetadataPending bool
+	// PairedFrom is the identity a paired local file had before pairing, so
+	// that removing the pairing can restore it.
+	PairedFrom Parsed
 }
 
 func (file File) IsExpectedEpisode() bool {

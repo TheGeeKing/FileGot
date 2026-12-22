@@ -302,14 +302,14 @@ func technicalExpression(expression string) bool {
 	return false
 }
 
+// interpolationName returns the binding that starts the $name or ${expression}
+// interpolation at start, and the index just after that name.
 func interpolationName(value string, start int) (string, int) {
 	if start < len(value) && value[start] == '{' {
-		end := strings.IndexByte(value[start+1:], '}')
-		if end < 0 {
-			return "", len(value)
+		start++
+		for start < len(value) && strings.IndexByte(" \t\r\n", value[start]) >= 0 {
+			start++
 		}
-		end += start + 1
-		return value[start+1 : end], end + 1
 	}
 	end := start
 	for end < len(value) && isIdentifierPart(value[end]) {
@@ -638,7 +638,7 @@ var fileBotMethods = []fileBotMethod{
 var romanNumber = regexp.MustCompile(`\b(?:1[0-2]|[1-9])\b`)
 
 var fileBotFunctions = func() template.FuncMap {
-	functions := template.FuncMap{"required": required, "property": property, "at": at}
+	functions := template.FuncMap{"required": required, "text": text, "property": property, "at": at}
 	for _, method := range fileBotMethods {
 		functions[method.Name] = method.function
 	}
@@ -1708,35 +1708,12 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 			parts = append(parts, part{value: value[start:index]})
 		}
 		index++
-		nameStart := index
-		if index < len(value) && value[index] == '{' {
-			index++
-			nameStart = index
-			for index < len(value) && value[index] != '}' {
-				index++
-			}
-			if index == len(value) {
-				return "", fmt.Errorf("unclosed interpolation")
-			}
-			name := value[nameStart:index]
-			index++
-			binding, ok := fileBotBindingByName(kind, name)
-			if !ok {
-				return "", fmt.Errorf("binding %s is not available for %s names", name, kind)
-			}
-			parts = append(parts, part{field: binding.field})
-			fields = appendUnique(fields, binding.field)
-			start = index
-			continue
+		expression, end, err := interpolationExpression(value, index)
+		if err != nil {
+			return "", err
 		}
-		for index < len(value) && isIdentifierPart(value[index]) {
-			index++
-		}
-		if index == nameStart {
-			return "", fmt.Errorf("invalid interpolation")
-		}
-		index = interpolationExpressionEnd(value, index)
-		normalized, err := normalizeFileBotExpression(value[nameStart:index])
+		index = end
+		normalized, err := normalizeFileBotExpression(expression)
 		if err != nil {
 			return "", err
 		}
@@ -1744,9 +1721,12 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("invalid interpolation expression")
 		}
-		field, _, pipeline, _, _, err := compileFileBotNode(kind, node)
+		field, _, pipeline, returnType, _, err := compileFileBotNode(kind, node)
 		if err != nil {
 			return "", err
+		}
+		if returnType == "Map" || returnType == "List" {
+			pipeline += " | text"
 		}
 		parts = append(parts, part{field: field, pipeline: pipeline})
 		fields = appendUnique(fields, field)
@@ -1783,6 +1763,43 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 		compiled.WriteString("{{end}}")
 	}
 	return compiled.String(), nil
+}
+
+// interpolationExpression reads the expression that follows a $ and returns
+// it with the index just after it, past the closing brace of ${...}.
+func interpolationExpression(value string, start int) (string, int, error) {
+	if start < len(value) && value[start] == '{' {
+		end, err := fileBotExpressionEnd(value, start+1)
+		if err != nil {
+			return "", 0, fmt.Errorf("unclosed interpolation")
+		}
+		expression := strings.TrimSpace(value[start+1 : end])
+		if expression == "" {
+			return "", 0, fmt.Errorf("empty interpolation")
+		}
+		// The enclosing string turns \b into a backspace, so a regular
+		// expression would silently lose its word boundary.
+		if strings.ContainsRune(expression, '\b') {
+			return "", 0, fmt.Errorf(`write \\b instead of \b inside a double-quoted string`)
+		}
+		_, _, _, conditional, err := splitFileBotConditional(expression)
+		if err != nil {
+			return "", 0, err
+		}
+		if conditional {
+			return "", 0, fmt.Errorf("conditionals are not supported inside ${...}")
+		}
+		return expression, end + 1, nil
+	}
+	end := start
+	for end < len(value) && isIdentifierPart(value[end]) {
+		end++
+	}
+	if end == start {
+		return "", 0, fmt.Errorf("invalid interpolation")
+	}
+	end = interpolationExpressionEnd(value, end)
+	return value[start:end], end, nil
 }
 
 func interpolationExpressionEnd(value string, end int) int {
@@ -2007,28 +2024,35 @@ func firstNonEmpty(value, fallback string) string {
 }
 
 func required(binding string, value any) (string, error) {
-	switch current := value.(type) {
-	case nil:
-		return "", fmt.Errorf("binding %s is unavailable", binding)
-	case string:
-		if current == "" {
-			return "", fmt.Errorf("binding %s is unavailable", binding)
-		}
-		return current, nil
-	case map[string]string:
-		if len(current) == 0 {
-			return "", fmt.Errorf("binding %s is unavailable", binding)
-		}
-	case []map[string]string:
-		if len(current) == 0 {
-			return "", fmt.Errorf("binding %s is unavailable", binding)
-		}
-	}
-	data, err := json.Marshal(value)
+	rendered, err := text(value)
 	if err != nil {
 		return "", fmt.Errorf("render binding %s: %w", binding, err)
 	}
-	return string(data), nil
+	if rendered == "" {
+		return "", fmt.Errorf("binding %s is unavailable", binding)
+	}
+	return rendered, nil
+}
+
+// text renders a binding value for a filename, raw media objects as JSON.
+// A missing value renders as an empty string.
+func text(value any) (string, error) {
+	switch current := value.(type) {
+	case nil:
+		return "", nil
+	case string:
+		return current, nil
+	case map[string]string:
+		if len(current) == 0 {
+			return "", nil
+		}
+	case []map[string]string:
+		if len(current) == 0 {
+			return "", nil
+		}
+	}
+	data, err := json.Marshal(value)
+	return string(data), err
 }
 
 func requiredTemplate(binding, field, pipeline string) string {

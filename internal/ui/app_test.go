@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -403,7 +404,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 
 	options := settings.Defaults()
 	engine := matcher.New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
-	movie, id, err := manualSearchParsed("Dune", "2024", "Movie", "", media.Parsed{})
+	movie, id, err := manualSearchParsed("Dune", "2024", "Movie", "", "", "", media.Parsed{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +420,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 		Path: "The.Last.of.Us.S01E03.mkv", Status: media.Unmatched,
 		Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 3},
 	}
-	episode, id, err := manualSearchParsed("The Last of Us", "2023", "TV series", "", file.Parsed)
+	episode, id, err := manualSearchParsed("The Last of Us", "2023", "TV series", "1", "3", "", file.Parsed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +428,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 	if err != nil || len(shows) != 1 || shows[0].Season != 1 || shows[0].Episode != 3 {
 		t.Fatalf("TV search = %#v, %v", shows, err)
 	}
-	exact, id, err := manualSearchParsed("", "ignored", "TV series", "88", file.Parsed)
+	exact, id, err := manualSearchParsed("", "ignored", "TV series", "1", "3", "88", file.Parsed)
 	if err != nil || id != 88 {
 		t.Fatalf("exact request = %#v, %d, %v", exact, id, err)
 	}
@@ -435,7 +436,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 	if err != nil || candidate.ID != 88 || candidate.Season != 1 || candidate.Episode != 3 {
 		t.Fatalf("exact TV lookup = %#v, %v", candidate, err)
 	}
-	exact, id, err = manualSearchParsed("", "", "Movie", "99", media.Parsed{})
+	exact, id, err = manualSearchParsed("", "", "Movie", "", "", "99", media.Parsed{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +447,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 }
 
 func TestManualReviewSearchRequiresTitle(t *testing.T) {
-	if _, _, err := manualSearchParsed("", "bad", "Movie", "", media.Parsed{}); err == nil {
+	if _, _, err := manualSearchParsed("", "bad", "Movie", "", "", "", media.Parsed{}); err == nil {
 		t.Fatal("empty title should fail validation")
 	}
 }
@@ -804,6 +805,131 @@ func TestManualExpectedPairingCanChangeAndRemove(t *testing.T) {
 	}
 	if expectedCount != 2 || localCount != 1 {
 		t.Fatalf("removed manual pairing = %#v", application.files)
+	}
+}
+
+func TestRemovingManualPairingRestoresParsedIdentity(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		episodes []int
+	}{
+		{name: "single pairing", episodes: []int{3}},
+		{name: "changed pairing", episodes: []int{3, 4}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			application := newTestApplication(t)
+			if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
+				{Name: "Three", SeasonNumber: 1, EpisodeNumber: 3},
+				{Name: "Four", SeasonNumber: 1, EpisodeNumber: 4},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			path := `C:\media\Show.S01E05.mkv`
+			original := media.Parsed{Kind: media.Episode, Query: "Show", Season: 1, Episode: 5}
+			application.files = append(application.files, media.File{Path: path, Parsed: original})
+			localIndex := func() int {
+				return slices.IndexFunc(application.files, func(file media.File) bool { return file.Path == path })
+			}
+
+			for _, episode := range test.episodes {
+				expected := slices.IndexFunc(application.files, func(file media.File) bool {
+					return file.IsExpectedEpisode() && file.Candidate.Episode == episode
+				})
+				if err := application.pairExpected(localIndex(), expected); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := application.unpairExpected(localIndex()); err != nil {
+				t.Fatal(err)
+			}
+			if got := application.files[localIndex()].Parsed; !reflect.DeepEqual(got, original) {
+				t.Errorf("parsed identity after removing the pairing = %#v, want %#v", got, original)
+			}
+
+			application.reconcileExpectedEpisodes()
+			if file := application.files[localIndex()]; file.IsEpisodePairing() {
+				t.Errorf("file was paired again with S%02dE%02d", file.Candidate.Season, file.Candidate.Episode)
+			}
+			waiting := []int{}
+			for _, file := range application.files {
+				if file.IsExpectedEpisode() {
+					waiting = append(waiting, file.Parsed.Episode)
+				}
+			}
+			slices.Sort(waiting)
+			if !slices.Equal(waiting, []int{3, 4}) {
+				t.Errorf("expected episodes = %v, want [3 4]", waiting)
+			}
+		})
+	}
+}
+
+func TestRemovingPairingAfterRenameUsesTheNewFilename(t *testing.T) {
+	application := newTestApplication(t)
+	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
+		{Name: "Three", SeasonNumber: 1, EpisodeNumber: 3},
+		{Name: "Five", SeasonNumber: 1, EpisodeNumber: 5},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join("media", "Show.S01E05.mkv")
+	destination := filepath.Join("media", "Show - S01E03 - Three.mkv")
+	application.files = append(application.files, media.File{Path: source, Parsed: media.Parse(source)})
+	if err := application.pairExpected(2, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	application.files = filesAfterSuccessfulRename(application.files,
+		[]rename.Operation{{From: source, To: destination}},
+		map[string]error{source: errors.New("write failed")})
+	localIndex := func() int {
+		return slices.IndexFunc(application.files, func(file media.File) bool { return file.Path == destination })
+	}
+	if err := application.unpairExpected(localIndex()); err != nil {
+		t.Fatal(err)
+	}
+	application.reconcileExpectedEpisodes()
+
+	file := application.files[localIndex()]
+	if !file.IsEpisodePairing() || file.Candidate.Season != 1 || file.Candidate.Episode != 3 {
+		t.Fatalf("renamed file is paired with S%02dE%02d as %q, want S01E03",
+			file.Candidate.Season, file.Candidate.Episode, file.Proposed)
+	}
+}
+
+func TestReleasedExpectedEpisodeKeepsItsShowWideNumber(t *testing.T) {
+	application := newTestApplication(t)
+	path := filepath.Join("media", "Show.E05.mkv")
+	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
+	var episodes []tmdb.Episode
+	for number := 1; number <= 5; number++ {
+		episodes = append(episodes, tmdb.Episode{
+			Name: fmt.Sprintf("Title %d", number), SeasonNumber: 1, EpisodeNumber: number,
+		})
+	}
+	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, episodes); err != nil {
+		t.Fatal(err)
+	}
+	localIndex := func() int {
+		return slices.IndexFunc(application.files, func(file media.File) bool { return file.Path == path })
+	}
+	if file := application.files[localIndex()]; !file.IsEpisodePairing() || file.Candidate.Episode != 5 {
+		t.Fatalf("file was not paired with S01E05 on import: %#v", file)
+	}
+
+	third := slices.IndexFunc(application.files, func(file media.File) bool {
+		return file.IsExpectedEpisode() && file.Candidate.Episode == 3
+	})
+	if err := application.pairExpected(localIndex(), third); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.unpairExpected(localIndex()); err != nil {
+		t.Fatal(err)
+	}
+	application.reconcileExpectedEpisodes()
+
+	if file := application.files[localIndex()]; !file.IsEpisodePairing() || file.Candidate.Episode != 5 {
+		t.Fatalf("file was not paired with S01E05 again: %#v", file)
 	}
 }
 
@@ -1709,6 +1835,133 @@ func TestFilesAddedDuringMatchAreKept(t *testing.T) {
 		if file.Message != "no TMDB results" {
 			t.Errorf("%s was not matched: %#v", file.Path, file)
 		}
+	}
+}
+
+func TestReviewedChoiceSurvivesManualAndAutomaticMatching(t *testing.T) {
+	application := newTestApplication(t)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/search/movie":
+			_, _ = writer.Write([]byte(`{"results":[
+				{"id":1,"title":"Heat","release_date":"1986-11-13"},
+				{"id":2,"title":"Heat","release_date":"1986-03-14"}
+			]}`))
+		case "/movie/2":
+			_, _ = writer.Write([]byte(`{"id":2,"title":"Heat","release_date":"1986-03-14"}`))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	application.client = tmdb.NewWithHTTPClient("token", server.URL, server.Client())
+	application.clientToken = "token"
+	directory := t.TempDir()
+	first, second := filepath.Join(directory, "Heat (1986).mkv"), filepath.Join(directory, "Second.mkv")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	application.addPaths([]string{first})
+	application.tasks.Wait()
+	if application.files[0].Status != media.Review {
+		t.Fatalf("first match = %#v, want review", application.files[0])
+	}
+	application.files = matcher.New(application.client).ResolveGroup(context.Background(), application.files, []int{0},
+		application.files[0].Candidates[1], application.settings.Load())
+
+	check := func(step string) {
+		t.Helper()
+		application.tasks.Wait()
+		for _, file := range application.files {
+			if file.Path == first && (file.Status != media.Ready || file.Candidate.ID != 2) {
+				t.Errorf("%s: status = %s, candidate = %d, want the reviewed choice", step, file.Status, file.Candidate.ID)
+			}
+		}
+	}
+	reviewed := append([]media.File(nil), application.files...)
+	application.matchOrCancel()
+	check("manual match")
+
+	application.files = reviewed
+	application.addPaths([]string{second})
+	check("automatic match")
+	if len(application.files) != 2 {
+		t.Fatalf("files = %#v, want both", application.files)
+	}
+}
+
+func TestReviewOpenDuringMatchIsKept(t *testing.T) {
+	t.Run("selected before the match ends", func(t *testing.T) { testReviewOpenDuringMatch(t, false) })
+	t.Run("selected after the match ends", func(t *testing.T) { testReviewOpenDuringMatch(t, true) })
+}
+
+func testReviewOpenDuringMatch(t *testing.T, matchFirst bool) {
+	t.Helper()
+	application := newTestApplication(t)
+	options := application.settings.Load()
+	options.SortMatchedByStatus = true
+	if err := application.settings.Save(options); err != nil {
+		t.Fatal(err)
+	}
+	application.window.Show()
+	t.Cleanup(application.window.Close)
+	requested, release := make(chan struct{}, 8), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requested <- struct{}{}
+		<-release
+		if request.URL.Query().Get("query") == "Heat" {
+			_, _ = writer.Write([]byte(`{"results":[
+				{"id":1,"title":"Heat","release_date":"1986-11-13"},
+				{"id":2,"title":"Heat","release_date":"1986-03-14"}
+			]}`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{"results":[]}`))
+	}))
+	defer server.Close()
+	application.client = tmdb.NewWithHTTPClient("token", server.URL, server.Client())
+	application.clientToken = "token"
+	directory := t.TempDir()
+	reviewed, added := filepath.Join(directory, "Heat (1986).mkv"), filepath.Join(directory, "Alien.mkv")
+	if err := os.WriteFile(added, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application.files = []media.File{{
+		Path: reviewed, Parsed: media.Parse(reviewed), Status: media.Review,
+		Candidates: []media.Candidate{
+			{ID: 1, Kind: media.Movie, Title: "Heat", Year: 1986},
+			{ID: 2, Kind: media.Movie, Title: "Heat", Year: 1986},
+		},
+	}}
+	application.selected = 0
+	application.selectedRows = map[int]bool{0: true}
+	application.reviewSelected()
+
+	application.addPaths([]string{added})
+	<-requested
+	if matchFirst {
+		close(release)
+		application.tasks.Wait()
+	}
+	test.Tap(overlayButton(t, application, "Select"))
+	for deadline := time.Now().Add(5 * time.Second); application.window.Canvas().Overlays().Top() != nil; {
+		if time.Now().After(deadline) {
+			t.Fatal("Review stayed open")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !matchFirst {
+		close(release)
+	}
+	application.tasks.Wait()
+
+	if len(application.files) != 2 || application.files[0].Path != added || application.files[0].Status != media.Unmatched {
+		t.Fatalf("files = %#v, want the unmatched file sorted first", application.files)
+	}
+	if file := application.files[1]; file.Path != reviewed || file.Status != media.Ready || file.Candidate.ID != 1 {
+		t.Fatalf("%s: status = %s, candidate = %d, want the reviewed choice", file.Path, file.Status, file.Candidate.ID)
 	}
 }
 
