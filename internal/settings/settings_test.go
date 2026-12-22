@@ -22,6 +22,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	value.IncludeSpecials = false
 	value.MovieLibrary = filepath.Join(t.TempDir(), "Movies")
 	value.TVLibrary = filepath.Join(t.TempDir(), "TV")
+	value.SpecialsFolder = "Specials"
 	value.SortMatchedByStatus = true
 	value.WriteEmbeddedMetadata = true
 	value.SetFileDates = true
@@ -87,5 +88,39 @@ func TestAdvancedNamingValidationAndRendering(t *testing.T) {
 	value.MovieTemplate = `{n.unknown()}`
 	if err := store.Validate(value); err == nil {
 		t.Fatal("unsupported template action should fail validation")
+	}
+}
+
+func TestSpecialsFolder(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	store := NewStore(app.Preferences())
+
+	// Settings saved before the choice existed.
+	app.Preferences().SetString("tmdb.token", "token")
+	if got := store.Load().SpecialsFolder; got != "Season 00" {
+		t.Fatalf("specials folder = %q, want Season 00", got)
+	}
+
+	value := store.Load()
+	for _, folder := range []string{"Season 0", "Specials", "Season 00"} {
+		value.SpecialsFolder = folder
+		if err := store.Save(value); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.Load().SpecialsFolder; got != folder {
+			t.Errorf("specials folder = %q, want %q", got, folder)
+		}
+	}
+	for _, folder := range []string{"", "Extras", `..\Specials`} {
+		value.SpecialsFolder = folder
+		if err := store.Validate(value); err == nil {
+			t.Errorf("specials folder %q should fail validation", folder)
+		}
+	}
+
+	app.Preferences().SetString("library.specials_folder", `..\Extras`)
+	if got := store.Load().SpecialsFolder; got != "Season 00" {
+		t.Errorf("an unknown stored folder loads as %q, want Season 00", got)
 	}
 }

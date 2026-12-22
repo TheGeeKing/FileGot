@@ -95,8 +95,9 @@ TV/Series Title (Year)/Season 00/Series Title - S00E01 - Special Title.ext
 ## Specials
 
 TV specials are TMDB's season 0. They are matched, imported, paired, named with
-the episode pattern, and reverted like any other episode. **Organize** always
-puts them in `Season 00`. FileGot recognizes:
+the episode pattern, and reverted like any other episode. **Organize**
+puts them in `Season 00`, or in `Season 0` or `Specials` if you choose so in
+**Settings → Library**. FileGot recognizes:
 
 - `S00E01` and `0x01`
 - a numbered label after the show title, such as `Show - Special 1 - Title` or

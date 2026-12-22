@@ -3,11 +3,15 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 
 	"github.com/TheGeeKing/FileGot/internal/media"
+	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
 )
 
@@ -127,30 +131,94 @@ func TestReviewAsksForTheNumberOfASpecial(t *testing.T) {
 }
 
 func TestOrganizeSpecialsAndRevert(t *testing.T) {
-	application, _, tvRoot := organizeFixture(t, false, true)
-	source := filepath.Join(filepath.Dir(tvRoot), "Lost.S00E01.mkv")
-	if err := os.WriteFile(source, []byte("special"), 0o644); err != nil {
+	for _, folder := range media.SpecialsFolders() {
+		t.Run(folder, func(t *testing.T) {
+			application, _, tvRoot := organizeFixture(t, false, true)
+			options := application.settings.Load()
+			options.SpecialsFolder = folder
+			if err := application.settings.Save(options); err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(filepath.Dir(tvRoot), "Lost.S00E01.mkv")
+			if err := os.WriteFile(source, []byte("special"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			application.files = []media.File{localFile(source)}
+			if _, err := application.importEpisodes(
+				tmdb.Show{ID: 42, Name: "Lost", FirstAirDate: "2004-09-22"}, []tmdb.Episode{journey},
+			); err != nil {
+				t.Fatal(err)
+			}
+			application.refresh()
+
+			application.confirmOrganize()
+			confirmDialog(t, application)
+			application.tasks.Wait()
+
+			destination := filepath.Join(tvRoot, "Lost (2004)", folder, "Lost - S00E01 - The Journey.mkv")
+			if content, err := os.ReadFile(destination); err != nil || string(content) != "special" {
+				t.Fatalf("destination = %q, %v", content, err)
+			}
+			assertRevertRestores(t, application, source)
+			if left, err := os.ReadDir(tvRoot); err != nil || len(left) != 0 {
+				t.Errorf("the library still holds %v, %v", left, err)
+			}
+		})
+	}
+}
+
+func TestSpecialsFolderIsChosenInSettings(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	store := settings.NewStore(app.Preferences())
+	value := settings.Defaults()
+	value.TMDBToken, value.SpecialsFolder = "token", "Season 0"
+	if err := store.Save(value); err != nil {
 		t.Fatal(err)
 	}
-	application.files = []media.File{localFile(source)}
-	if _, err := application.importEpisodes(
-		tmdb.Show{ID: 42, Name: "Lost", FirstAirDate: "2004-09-22"}, []tmdb.Episode{journey},
-	); err != nil {
-		t.Fatal(err)
+	open := func() (*widget.Select, func(string)) {
+		t.Helper()
+		ShowSettings(app, store, nil)
+		windows := app.Driver().AllWindows()
+		content := windows[len(windows)-1].Content()
+		for _, object := range test.LaidOutObjects(content) {
+			if tabs, ok := object.(*container.AppTabs); ok && tabs.Items[0].Text == "TMDB" {
+				tabs.SelectIndex(3)
+			}
+		}
+		tap := func(text string) {
+			t.Helper()
+			for _, object := range test.LaidOutObjects(content) {
+				if button, ok := object.(*widget.Button); ok && button.Text == text {
+					test.Tap(button)
+					return
+				}
+			}
+			t.Fatalf("no button %q", text)
+		}
+		for _, object := range test.LaidOutObjects(content) {
+			if choice, ok := object.(*widget.Select); ok && slices.Equal(choice.Options, media.SpecialsFolders()) {
+				return choice, tap
+			}
+		}
+		t.Fatal("the Library tab has no specials folder choice")
+		return nil, nil
 	}
-	application.refresh()
 
-	application.confirmOrganize()
-	confirmDialog(t, application)
-	application.tasks.Wait()
-
-	destination := filepath.Join(tvRoot, "Lost (2004)", "Season 00", "Lost - S00E01 - The Journey.mkv")
-	if content, err := os.ReadFile(destination); err != nil || string(content) != "special" {
-		t.Fatalf("destination = %q, %v", content, err)
+	choice, tap := open()
+	if choice.Selected != "Season 0" {
+		t.Errorf("selected = %q, want the saved Season 0", choice.Selected)
 	}
-	assertRevertRestores(t, application, source)
-	if left, err := os.ReadDir(tvRoot); err != nil || len(left) != 0 {
-		t.Errorf("the library still holds %v, %v", left, err)
+	choice.SetSelected("Specials")
+	tap("Save")
+	if got := store.Load().SpecialsFolder; got != "Specials" {
+		t.Fatalf("saved %q, want Specials", got)
+	}
+
+	choice, tap = open()
+	tap("Restore Defaults")
+	if choice.Selected != media.DefaultSpecialsFolder {
+		t.Errorf("restored %q, want %q", choice.Selected, media.DefaultSpecialsFolder)
 	}
 }
 
