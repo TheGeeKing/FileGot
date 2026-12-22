@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -17,11 +18,17 @@ var videoExtensions = map[string]struct{}{
 type DiscoverOptions struct {
 	Recursive    bool
 	IgnoreHidden bool
+	// OnSkip, when set, is called once for each subfolder that cannot be read.
+	OnSkip func(folder string, err error)
 }
+
+// walkDir is replaced by tests to simulate unreadable folders.
+var walkDir = filepath.WalkDir
 
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	seen := make(map[string]struct{})
 	var files []File
+	var skipped []string
 
 	add := func(path string) error {
 		absolute, err := filepath.Abs(path)
@@ -64,9 +71,18 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 		}
 
 		root := filepath.Clean(path)
-		err = filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+		err = walkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				return walkErr
+				if current == root {
+					return walkErr
+				}
+				if !slices.Contains(skipped, current) {
+					skipped = append(skipped, current)
+					if options.OnSkip != nil {
+						options.OnSkip(current, walkErr)
+					}
+				}
+				return nil
 			}
 			if current != root && entry.IsDir() && !options.Recursive {
 				return filepath.SkipDir
