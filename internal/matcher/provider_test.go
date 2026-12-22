@@ -1,0 +1,278 @@
+package matcher
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/TheGeeKing/FileGot/internal/media"
+	"github.com/TheGeeKing/FileGot/internal/settings"
+	"github.com/TheGeeKing/FileGot/internal/tmdb"
+	"github.com/TheGeeKing/FileGot/internal/tvmaze"
+)
+
+// providerFixture is a matcher whose TMDB and TVmaze both use ID 180, for
+// different shows. The counters hold the requests each one received.
+type providerFixture struct {
+	engine       *Matcher
+	tmdb, tvmaze atomic.Int32
+}
+
+func newProviderFixture(t *testing.T, token string) *providerFixture {
+	t.Helper()
+	fixture := &providerFixture{}
+	serve := func(count *atomic.Int32, bodies map[string]string) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			count.Add(1)
+			key := request.URL.Path
+			if query := request.URL.Query().Get("q") + request.URL.Query().Get("query"); query != "" {
+				key += "?" + strings.ToLower(query)
+			}
+			body, found := bodies[key]
+			if !found && strings.HasPrefix(key, "/search") {
+				body, found = `[]`, true
+				if request.Header.Get("Authorization") != "" {
+					body = `{"results":[]}`
+				}
+			}
+			if !found {
+				http.NotFound(writer, request)
+				return
+			}
+			_, _ = io.WriteString(writer, body)
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+	first := serve(&fixture.tmdb, map[string]string{
+		"/search/movie?dune":   `{"results":[{"id":1,"title":"Dune","release_date":"2021-09-15"}]}`,
+		"/search/tv?firefly":   `{"results":[{"id":180,"name":"Firefly","first_air_date":"2002-09-20"}]}`,
+		"/search/tv?tmdb only": `{"results":[{"id":5,"name":"TMDB Only"}]}`,
+		"/tv/180":              `{"id":180,"name":"Another Show","first_air_date":"1999-01-01"}`,
+		"/tv/180/season/1":     `{"episodes":[{"id":77,"name":"TMDB Pilot","season_number":1,"episode_number":1}]}`,
+	})
+	firefly := `{"id":180,"name":"Firefly","premiered":"2002-09-20","genres":["Drama"]}`
+	second := serve(&fixture.tvmaze, map[string]string{
+		"/search/shows?firefly": `[{"show":` + firefly + `},{"show":{"id":9,"name":"Firefly Lane","premiered":"2021-02-03"}}]`,
+		"/shows/180":            firefly,
+		"/shows/180/episodes": `[
+			{"id":1,"name":"The Train Job","season":1,"number":1,"airdate":"2002-09-20"},
+			{"id":2,"name":"Bushwhacked","season":1,"number":2,"airdate":"2002-09-27"},
+			{"id":3,"name":"Return","season":2,"number":1,"airdate":"2003-09-27"}]`,
+		"/search/shows?the office": `[{"show":{"id":21,"name":"The Office","premiered":"2005-03-24"}},
+			{"show":{"id":22,"name":"The Office","premiered":"2001-07-09"}}]`,
+		"/shows/22/episodes":        `[{"id":5,"name":"Downsize","season":1,"number":1}]`,
+		"/search/shows?firefli":     `[{"show":` + firefly + `}]`,
+		"/shows/180/akas":           `[{"name":"Светлячок","country":null}]`,
+		"/search/shows?светлячок":   `[{"show":` + firefly + `},{"show":{"id":9,"name":"Firefly Lane"}}]`,
+		"/shows/9/akas":             `[{"name":"Shared Name"}]`,
+		"/search/shows?shared name": `[{"show":{"id":9,"name":"Firefly Lane"}},{"show":{"id":10,"name":"Other"}}]`,
+		"/shows/10/akas":            `[{"name":"Shared name"}]`,
+		"/search/shows?half known":  `[{"show":{"id":11,"name":"One"}},{"show":{"id":12,"name":"Two"}}]`,
+		"/shows/11/akas":            `[{"name":"Half Known"}]`,
+	})
+	fixture.engine = New(
+		tmdb.NewWithHTTPClient(token, first.URL, first.Client()),
+		tvmaze.NewWithHTTPClient(second.URL, second.Client()),
+	)
+	return fixture
+}
+
+func tvmazeOptions() settings.Settings {
+	options := settings.Defaults()
+	options.TVProvider = media.ProviderTVmaze
+	return options
+}
+
+func matchPath(fixture *providerFixture, options settings.Settings, elements ...string) media.File {
+	return fixture.engine.Match(context.Background(), []media.File{parsedFile(elements...)}, options)[0]
+}
+
+func TestMatchUsesTVmazeWithoutATMDBToken(t *testing.T) {
+	fixture := newProviderFixture(t, "")
+	options := tvmazeOptions()
+	options.EpisodePattern = "{series} - S{season}E{episode} - {episode_title} [{provider}-{provider_id}]"
+	for name, want := range map[string]string{
+		"Firefly.S01E02.mkv":      "Firefly - S01E02 - Bushwhacked [tvmaze-180].mkv",
+		"Firefly.2002.S02E01.mkv": "Firefly - S02E01 - Return [tvmaze-180].mkv",
+		"Firefly.E03.mkv":         "Firefly - S02E01 - Return [tvmaze-180].mkv",
+	} {
+		got := matchPath(fixture, options, name)
+		if got.Status != media.Ready || got.Proposed != want {
+			t.Errorf("%s: %s %q (%s), want %q", name, got.Status, got.Proposed, got.Message, want)
+		}
+		if got.Candidate.TitleID() != (media.TitleID{Provider: media.ProviderTVmaze, ID: 180, Kind: media.Episode}) {
+			t.Errorf("%s: candidate = %#v, want TVmaze 180", name, got.Candidate.TitleID())
+		}
+		if got.Candidate.EpisodeTMDBID != 0 {
+			t.Errorf("%s: a TVmaze episode ID passes for the TMDB ID %d", name, got.Candidate.EpisodeTMDBID)
+		}
+	}
+	if calls := fixture.tmdb.Load(); calls != 0 {
+		t.Errorf("TMDB received %d requests", calls)
+	}
+}
+
+func TestTMDBStaysTheDefaultForSeries(t *testing.T) {
+	fixture := newProviderFixture(t, "token")
+	got := matchPath(fixture, settings.Defaults(), "Firefly.S01E01.mkv")
+	if got.Status != media.Ready || got.Candidate.Provider != media.ProviderTMDB || got.Candidate.EpisodeTitle != "TMDB Pilot" {
+		t.Errorf("match = %s, %#v (%s)", got.Status, got.Candidate, got.Message)
+	}
+	if calls := fixture.tvmaze.Load(); calls != 0 {
+		t.Errorf("TVmaze received %d requests", calls)
+	}
+}
+
+func TestMoviesUseTMDBWhateverTheTVProvider(t *testing.T) {
+	fixture := newProviderFixture(t, "token")
+	got := matchPath(fixture, tvmazeOptions(), "Dune.2021.mkv")
+	if got.Status != media.Ready || got.Candidate.Provider != media.ProviderTMDB || got.Candidate.ID != 1 {
+		t.Errorf("match = %s, %#v (%s)", got.Status, got.Candidate, got.Message)
+	}
+	if calls := fixture.tvmaze.Load(); calls != 0 {
+		t.Errorf("TVmaze received %d requests", calls)
+	}
+}
+
+func TestUncertainTVmazeResultsNeedReview(t *testing.T) {
+	for _, tt := range []struct{ name, file string }{
+		{"two shows of that name", "The.Office.S01E01.mkv"},
+		{"another year", "Firefly.1990.S01E01.mkv"},
+		{"approximate title", "Firefli.S01E01.mkv"},
+		{"alias of two shows", "Shared.Name.S01E01.mkv"},
+		{"aliases partly unavailable", "Half.Known.S01E01.mkv"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newProviderFixture(t, "token")
+			got := matchPath(fixture, tvmazeOptions(), tt.file)
+			if got.Status != media.Review || got.Proposed != "" || len(got.Candidates) == 0 ||
+				!strings.Contains(got.Message, "TVmaze") {
+				t.Fatalf("match = %s %q (%s), want review", got.Status, got.Proposed, got.Message)
+			}
+			for _, candidate := range got.Candidates {
+				if candidate.Provider != media.ProviderTVmaze {
+					t.Errorf("candidate %q is from %s", candidate.Title, candidate.Provider.Label())
+				}
+			}
+		})
+	}
+}
+
+func TestReviewSettlesAnAmbiguousTVmazeShow(t *testing.T) {
+	fixture := newProviderFixture(t, "")
+	ctx, options := context.Background(), tvmazeOptions()
+	files := []media.File{matchPath(fixture, options, "The.Office.S01E01.mkv")}
+	files = fixture.engine.ResolveGroup(ctx, files, []int{0}, files[0].Candidates[1], options)
+	if want := "The Office - S01E01 - Downsize.mkv"; files[0].Proposed != want {
+		t.Errorf("name = %q (%s), want %q", files[0].Proposed, files[0].Message, want)
+	}
+}
+
+func TestTVmazeAliasIsAnExactTitle(t *testing.T) {
+	fixture := newProviderFixture(t, "")
+	got := matchPath(fixture, tvmazeOptions(), "Светлячок.S01E01.mkv")
+	if want := "Firefly - S01E01 - The Train Job.mkv"; got.Status != media.Ready || got.Proposed != want {
+		t.Errorf("match = %s %q (%s), want %q", got.Status, got.Proposed, got.Message, want)
+	}
+}
+
+func TestMissingTVmazeEpisodeStaysUnresolved(t *testing.T) {
+	fixture := newProviderFixture(t, "token")
+	for _, name := range []string{"Firefly.S01E09.mkv", "Firefly.S07E01.mkv", "Firefly.S00E01.mkv", "Firefly.E40.mkv"} {
+		got := matchPath(fixture, tvmazeOptions(), name)
+		if got.Status != media.Error || got.Proposed != "" || !strings.Contains(got.Message, "TVmaze") {
+			t.Errorf("%s: %s %q (%s), want an error from TVmaze", name, got.Status, got.Proposed, got.Message)
+		}
+	}
+}
+
+func TestProvidersNeverFallBack(t *testing.T) {
+	fixture := newProviderFixture(t, "token")
+	got := matchPath(fixture, tvmazeOptions(), "TMDB.Only.S01E01.mkv")
+	if got.Status != media.Unmatched || got.Message != "no TVmaze results" {
+		t.Errorf("match = %s (%s), want no TVmaze results", got.Status, got.Message)
+	}
+	if calls := fixture.tmdb.Load(); calls != 0 {
+		t.Errorf("TMDB received %d requests", calls)
+	}
+}
+
+func TestExplicitIDsOnlyApplyToTheirProvider(t *testing.T) {
+	for _, tt := range []struct {
+		name, folder, message string
+		provider              media.Provider
+	}{
+		{"TVmaze ID with TVmaze", "Any [tvmaze-180]", "", media.ProviderTVmaze},
+		{"TMDB ID with TMDB", "Any [tmdb-180]", "", media.ProviderTMDB},
+		{"TMDB ID with TVmaze", "Firefly {tmdb-180}", "TMDB ID", media.ProviderTVmaze},
+		{"TVDB ID with TVmaze", "Firefly {tvdb-180}", "TVDB ID", media.ProviderTVmaze},
+		{"IMDb ID with TVmaze", "Firefly {imdb-tt0303461}", "IMDB ID", media.ProviderTVmaze},
+		{"TVmaze ID with TMDB", "Firefly {tvmaze-180}", "TVmaze ID", media.ProviderTMDB},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newProviderFixture(t, "token")
+			options := settings.Defaults()
+			options.TVProvider = tt.provider
+			got := matchPath(fixture, options, tt.folder, "S01E01.mkv")
+			if tt.message == "" {
+				if got.Status != media.Ready || got.Candidate.ID != 180 || got.Candidate.Provider != tt.provider {
+					t.Fatalf("match = %s, %#v (%s)", got.Status, got.Candidate, got.Message)
+				}
+				return
+			}
+			if got.Status != media.Error || got.Proposed != "" ||
+				!strings.Contains(got.Message, tt.message) || !strings.Contains(got.Message, tt.provider.Label()) {
+				t.Fatalf("match = %s %q (%s), want an error about the %s", got.Status, got.Proposed, got.Message, tt.message)
+			}
+			if calls := fixture.tmdb.Load() + fixture.tvmaze.Load(); calls != 0 {
+				t.Errorf("made %d requests for an ID it cannot use", calls)
+			}
+		})
+	}
+}
+
+func TestReviewedChoiceKeepsItsProvider(t *testing.T) {
+	fixture := newProviderFixture(t, "token")
+	ctx, options := context.Background(), tvmazeOptions()
+	files := []media.File{matchPath(fixture, options, "Firefly.S01E01.mkv")}
+	files = fixture.engine.ResolveGroup(ctx, files, []int{0}, files[0].Candidate, options)
+
+	// TMDB has another show under the same ID.
+	options.TVProvider = media.ProviderTMDB
+	got := fixture.engine.Match(ctx, files, options)[0]
+	if got.Candidate.Provider != media.ProviderTVmaze || got.Candidate.Title != "Firefly" || got.Message != "" {
+		t.Errorf("rematch = %#v (%s), want the reviewed TVmaze show", got.Candidate, got.Message)
+	}
+	if calls := fixture.tmdb.Load(); calls != 0 {
+		t.Errorf("TMDB received %d requests", calls)
+	}
+}
+
+func TestEmbeddedMetadataOfTVmazeEpisodesAvoidsTMDB(t *testing.T) {
+	fixture := newProviderFixture(t, "token")
+	options := tvmazeOptions()
+	options.WriteEmbeddedMetadata = true
+	got := matchPath(fixture, options, "Firefly.S01E01.mkv")
+	if got.Status != media.Ready || got.Candidate.Genre != "Drama" || got.Candidate.AirDate != "2002-09-20" {
+		t.Errorf("match = %s, %#v (%s)", got.Status, got.Candidate, got.Message)
+	}
+	if calls := fixture.tmdb.Load(); calls != 0 {
+		t.Errorf("TMDB received %d requests with a TVmaze ID", calls)
+	}
+}
+
+func TestSameIDOfTwoProvidersIsNotOneShow(t *testing.T) {
+	selected := parsedFile("Firefly", "Firefly S01E01.mkv")
+	other := parsedFile("Firefly", "Firefly S01E02.mkv")
+	other.Reviewed = media.TitleID{ID: 180, Kind: media.Episode}
+	selected.Reviewed = media.TitleID{Provider: media.ProviderTVmaze, ID: 180, Kind: media.Episode}
+	candidate := media.Candidate{Provider: media.ProviderTVmaze, ID: 180, Kind: media.Episode, Title: "Firefly"}
+	if got := EpisodeGroupIndices([]media.File{selected, other}, 0, candidate); len(got) != 1 {
+		t.Errorf("group = %v, want only the selected file", got)
+	}
+}

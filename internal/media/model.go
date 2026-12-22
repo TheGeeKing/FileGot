@@ -43,6 +43,7 @@ type Candidate struct {
 	Kind                 Kind
 	Title                string
 	OriginalTitle        string
+	Aliases              []string // other names that identify the title, if known
 	PosterPath           string
 	Overview             string
 	Year                 int
