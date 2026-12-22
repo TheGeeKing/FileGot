@@ -4,6 +4,14 @@ FileGot matches local media files to authoritative metadata and proposes safe na
 
 ## Language
 
+**TV provider**:
+The metadata source, TMDB or TVmaze, that series and episodes are explicitly selected from. Movies always come from TMDB. FileGot never falls back from one provider to another or merges their results.
+_Avoid_: Backend, data source
+
+**Provider ID**:
+The number a metadata provider gives a title. It identifies a title only together with that provider: equal numbers from two providers are unrelated, and FileGot never translates one into another.
+_Avoid_: TMDB ID (for a match of another provider)
+
 **Expected episode**:
 An episode imported from a metadata provider with a proposed name but not yet associated with a local video file. It exists only in the current FileGot session.
 _Avoid_: Placeholder file, imported file

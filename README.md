@@ -1,7 +1,7 @@
 # FileGot
 
 FileGot is a Windows-first movie and TV episode renamer written in Go. It
-matches local video filenames against TMDB, previews every proposed change,
+matches local video filenames against TMDB or TVmaze, previews every proposed change,
 renames files without overwriting existing data, and keeps a history of batches
 whose files can be reverted.
 
@@ -9,7 +9,7 @@ whose files can be reverted.
 
 - Go 1.26 or newer
 - A 64-bit C compiler for Fyne. On Windows, use the MSYS2 UCRT64 toolchain.
-- A TMDB API Read Access Token
+- A TMDB API Read Access Token, for movies and for series matched with TMDB
 
 ## Develop
 
@@ -24,6 +24,24 @@ go run .
 
 Open **Settings** and enter a TMDB Read Access Token. **Test Connection**
 validates it and loads TMDB's supported metadata languages.
+
+## TV providers
+
+**Settings → Providers** selects where series and episodes come from: TMDB (the
+default) or [TVmaze](https://www.tvmaze.com), which needs no account or token.
+Matching and **Import Show** both use it, and **Review** can switch it for one
+search. Movies always use TMDB.
+
+- FileGot never falls back to the other provider, merges their results, or
+  converts an ID. A match and a choice made in Review keep their own provider.
+- A `{tmdb-…}`, `{tvdb-…}` or `{imdb-…}` marker in a path needs TMDB, and
+  `{tvmaze-…}` needs TVmaze. With the other provider selected, the file shows an
+  error until the provider is changed or the show is chosen in Review.
+- `{provider}` (`tmdb` or `tvmaze`) and `{provider_id}` work in both naming modes
+  for every match. `{tmdb_id}` and `{tmdbid}`, and so the ID-safe preset, give an
+  error for a TVmaze match.
+- TVmaze has no translations, does not number specials, and supplies no credits
+  or content rating for embedded metadata.
 
 ## Build
 
@@ -114,3 +132,6 @@ restores the previous dates. **Write Metadata** on its own does not set dates,
 and running it afterwards changes the modification date again.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+TV data selected from TVmaze is provided by [TVmaze](https://www.tvmaze.com) and
+licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
