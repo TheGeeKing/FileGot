@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -1760,6 +1761,79 @@ func TestReviewedChoiceSurvivesManualAndAutomaticMatching(t *testing.T) {
 	check("automatic match")
 	if len(application.files) != 2 {
 		t.Fatalf("files = %#v, want both", application.files)
+	}
+}
+
+func TestReviewOpenDuringMatchIsKept(t *testing.T) {
+	t.Run("selected before the match ends", func(t *testing.T) { testReviewOpenDuringMatch(t, false) })
+	t.Run("selected after the match ends", func(t *testing.T) { testReviewOpenDuringMatch(t, true) })
+}
+
+func testReviewOpenDuringMatch(t *testing.T, matchFirst bool) {
+	t.Helper()
+	application := newTestApplication(t)
+	options := application.settings.Load()
+	options.SortMatchedByStatus = true
+	if err := application.settings.Save(options); err != nil {
+		t.Fatal(err)
+	}
+	application.window.Show()
+	t.Cleanup(application.window.Close)
+	requested, release := make(chan struct{}, 8), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requested <- struct{}{}
+		<-release
+		if request.URL.Query().Get("query") == "Heat" {
+			_, _ = writer.Write([]byte(`{"results":[
+				{"id":1,"title":"Heat","release_date":"1986-11-13"},
+				{"id":2,"title":"Heat","release_date":"1986-03-14"}
+			]}`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{"results":[]}`))
+	}))
+	defer server.Close()
+	application.client = tmdb.NewWithHTTPClient("token", server.URL, server.Client())
+	application.clientToken = "token"
+	directory := t.TempDir()
+	reviewed, added := filepath.Join(directory, "Heat (1986).mkv"), filepath.Join(directory, "Alien.mkv")
+	if err := os.WriteFile(added, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application.files = []media.File{{
+		Path: reviewed, Parsed: media.Parse(reviewed), Status: media.Review,
+		Candidates: []media.Candidate{
+			{ID: 1, Kind: media.Movie, Title: "Heat", Year: 1986},
+			{ID: 2, Kind: media.Movie, Title: "Heat", Year: 1986},
+		},
+	}}
+	application.selected = 0
+	application.selectedRows = map[int]bool{0: true}
+	application.reviewSelected()
+
+	application.addPaths([]string{added})
+	<-requested
+	if matchFirst {
+		close(release)
+		application.tasks.Wait()
+	}
+	test.Tap(overlayButton(t, application, "Select"))
+	for deadline := time.Now().Add(5 * time.Second); application.window.Canvas().Overlays().Top() != nil; {
+		if time.Now().After(deadline) {
+			t.Fatal("Review stayed open")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !matchFirst {
+		close(release)
+	}
+	application.tasks.Wait()
+
+	if len(application.files) != 2 || application.files[0].Path != added || application.files[0].Status != media.Unmatched {
+		t.Fatalf("files = %#v, want the unmatched file sorted first", application.files)
+	}
+	if file := application.files[1]; file.Path != reviewed || file.Status != media.Ready || file.Candidate.ID != 1 {
+		t.Fatalf("%s: status = %s, candidate = %d, want the reviewed choice", file.Path, file.Status, file.Candidate.ID)
 	}
 }
 
