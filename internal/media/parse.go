@@ -102,7 +102,22 @@ func Parse(path string) Parsed {
 				Kind: Episode, Query: hints[0].Query, Year: hints[0].Year,
 				Season: atoi(match[2]), Episode: atoi(match[3]), ShowEpisode: atoi(match[4]),
 			}
-			if season, ok := parentSeason(path); ok && parsed.ShowEpisode > 0 {
+			if parsed.ShowEpisode == 0 {
+				return parsed
+			}
+			season, inSeason := parentSeason(path)
+			several := multiEpisode{season: season, episodes: []int{parsed.ShowEpisode}}
+			if several.continueFrom(base[len(match[1]):], false) {
+				parsed.MultiEpisode, parsed.ShowEpisode = true, 0
+				if !inSeason {
+					parsed.Problem = "multi-episode numbering without a season is not supported"
+					return parsed
+				}
+				parsed.Season, parsed.Episodes, parsed.Problem = season, several.episodes, several.problem
+				if len(several.episodes) > 0 {
+					parsed.Episode = several.episodes[0]
+				}
+			} else if inSeason {
 				parsed.Season, parsed.Episode, parsed.ShowEpisode = season, parsed.ShowEpisode, 0
 			}
 			return parsed

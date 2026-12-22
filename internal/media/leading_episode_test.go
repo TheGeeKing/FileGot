@@ -64,3 +64,32 @@ func TestParseLeadingNumberMovie(t *testing.T) {
 		})
 	}
 }
+
+func TestParseLeadingMultiEpisode(t *testing.T) {
+	seasonless := Parsed{
+		Kind: Episode, Query: "Lost", MultiEpisode: true,
+		Problem: "multi-episode numbering without a season is not supported",
+	}
+	tests := []struct {
+		path string
+		want Parsed
+	}{
+		{filepath.Join("Lost", "E01-02.mkv"), seasonless},
+		{filepath.Join("Lost", "E01-E02.mkv"), seasonless},
+		{filepath.Join("Lost", "Season 2", "E01-02.mkv"), Parsed{
+			Kind: Episode, Query: "Lost", Season: 2, Episode: 1, Episodes: []int{1, 2}, MultiEpisode: true,
+		}},
+		{filepath.Join("Lost", "Season 2", "E02-01.mkv"), Parsed{
+			Kind: Episode, Query: "Lost", Season: 2, MultiEpisode: true,
+			Problem: "multi-episode range does not ascend",
+		}},
+		{filepath.Join("Lost", "E01-720p.mkv"), Parsed{Kind: Episode, Query: "Lost", ShowEpisode: 1}},
+	}
+	for _, test := range tests {
+		t.Run(test.path, func(t *testing.T) {
+			if got := Parse(test.path); !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("Parse(%q) = %#v, want %#v", test.path, got, test.want)
+			}
+		})
+	}
+}
