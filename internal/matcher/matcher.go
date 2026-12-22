@@ -42,7 +42,7 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 		if files[index].Imported || files[index].Status == media.Unsupported {
 			continue
 		}
-		if files[index].Reviewed {
+		if files[index].Reviewed.ID != 0 {
 			reviewedIndices = append(reviewedIndices, index)
 			settled[index] = true
 			continue
@@ -159,8 +159,8 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 // match chosen in Review. A failure leaves the file as it was.
 func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, options settings.Settings) media.File {
 	parsed := file.Parsed
-	parsed.Kind = file.Candidate.Kind
-	candidate, err := matcher.Lookup(ctx, parsed, file.Candidate.ID, options)
+	parsed.Kind = file.Reviewed.Kind
+	candidate, err := matcher.Lookup(ctx, parsed, file.Reviewed.ID, options)
 	if err != nil {
 		return file
 	}
@@ -283,7 +283,8 @@ func (matcher *Matcher) ResolveGroup(
 			return input
 		}
 		files[index] = matcher.Resolve(ctx, files[index], candidate, options)
-		files[index].Reviewed = files[index].Status == media.Ready
+		// Kept on failure too, so that a later match tries this choice again.
+		files[index].Reviewed = media.TitleID{ID: candidate.ID, Kind: candidate.Kind}
 	}
 	if ctx.Err() != nil {
 		return input

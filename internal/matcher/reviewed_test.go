@@ -242,3 +242,28 @@ func TestReviewReplacesASharedWrongID(t *testing.T) {
 	files = engine.Match(ctx, review(engine, files, 0, 9), options)
 	checkSeries(t, "rematch", files, 9, 9)
 }
+
+func TestFailedReviewKeepsTheChosenSeries(t *testing.T) {
+	var down atomic.Bool
+	ctx, options := context.Background(), settings.Defaults()
+	engine := newGhostsMatcher(t, &down)
+	files := engine.Match(ctx, mediaFiles("Ghosts.S01E01.mkv", "Ghosts.S01E02.mkv", "Ghosts.S01E03.mkv"), options)
+
+	down.Store(true)
+	files = review(engine, files, 0, 9)
+	for _, file := range files {
+		if file.Status != media.Error || file.Candidate.ID != 0 {
+			t.Fatalf("review while TMDB fails = %#v, want an error without a match", file)
+		}
+	}
+	files = engine.Match(ctx, files, options)
+	if files[0].Status != media.Error {
+		t.Errorf("rematch while TMDB fails: status = %s, want error", files[0].Status)
+	}
+	down.Store(false)
+	files = engine.Match(ctx, files, options)
+	checkSeries(t, "rematch", files, 9, 9)
+	if files[2].Status != media.Error {
+		t.Errorf("missing episode = %s, want error", files[2].Status)
+	}
+}
