@@ -4,14 +4,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
-	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/TheGeeKing/FileGot/internal/media"
 )
 
+var sitePrefixPattern = regexp.MustCompile(`(?i)^www\s\S+\s[a-z]{2,4}\s+`)
+var articlePrefixPattern = regexp.MustCompile(`(?i)^the\s+`)
 var countrySuffixPattern = regexp.MustCompile(`(?i)[\s(]+(?:us|uk|au|nz)\)?$`)
 var seasonSuffixPattern = regexp.MustCompile(`(?i)(?:^|\s)(?:s|season|saison)\s*\d+(?:\s.*)?$`)
 var completeSuffixPattern = regexp.MustCompile(`(?i)(?:\sthe)?\scomplete(?:\s(?:series|collection))?$`)
@@ -44,9 +46,12 @@ func relateShow(local, expected media.File) showRelation {
 	// Parsing the filename alone leaves out a title taken from a folder. Without an
 	// episode number, the name may hold an episode title or a release code instead
 	// of a show.
-	title := ""
+	title, repeatsEpisode := "", false
 	if own := media.Parse(filepath.Base(local.Path)); own.Kind == media.Episode {
 		title = showTitleKey(own.Query)
+		number, err := strconv.Atoi(title)
+		// As in 01 - S01E01 - Pilot.
+		repeatsEpisode = err == nil && number == own.Episode
 	}
 	if slices.Contains(names, title) {
 		return sameShow
@@ -57,7 +62,7 @@ func relateShow(local, expected media.File) showRelation {
 		return sameShow
 	}
 	// A folder that does not name the show may be any folder, such as Downloads.
-	if title == "" {
+	if title == "" || repeatsEpisode {
 		return unknownShow
 	}
 	return anotherShow
@@ -92,12 +97,15 @@ func showFolderKey(path string) string {
 func showTitleKey(title string) string {
 	title = strings.NewReplacer("/", " ", `\`, " ", "&", " and ").Replace(title)
 	title = media.Parse(title + " S01E01.mkv").Query
+	title = sitePrefixPattern.ReplaceAllString(title, "")
+	title = articlePrefixPattern.ReplaceAllString(title, "")
 	title = seasonSuffixPattern.ReplaceAllString(title, "")
 	title = countrySuffixPattern.ReplaceAllString(title, "")
+	title = strings.NewReplacer("œ", "oe", "æ", "ae").Replace(strings.ToLower(title))
 	return strings.Map(func(character rune) rune {
 		if !isTitleWordRune(character) {
 			return -1
 		}
-		return unicode.ToLower(character)
+		return character
 	}, norm.NFD.String(title))
 }
