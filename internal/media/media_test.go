@@ -855,6 +855,52 @@ func TestAdvancedTechnicalBindingRequiresMetadata(t *testing.T) {
 	}
 }
 
+func TestAdvancedOptionalFragmentRequiresUsedTechnicalBindings(t *testing.T) {
+	video := []map[string]string{{"Format": "HEVC"}}
+	sdr := mediainfo.Metadata{Bindings: map[string]string{"vf": "1080p"}, Video: video}
+	hdr := mediainfo.Metadata{Bindings: map[string]string{"vf": "1080p", "hdr": "HDR10"}, Video: video}
+	tests := []struct {
+		name      string
+		pattern   string
+		technical mediainfo.Metadata
+		want      string
+	}{
+		{"present value", `{n}{" [$hdr]"}`, hdr, "Film [HDR10].mkv"},
+		{"missing value", `{n}{" [$hdr]"}`, sdr, "Film.mkv"},
+		{"missing braced value", `{n}{" [${hdr}]"}`, sdr, "Film.mkv"},
+		{"missing value with method", `{n}{" [$hdr.lower()]"}`, sdr, "Film.mkv"},
+		{"present braced value", `{n}{" [${hdr}]"}`, hdr, "Film [HDR10].mkv"},
+		{"present raw property", `{n}{" [${video[0].Format}]"}`, sdr, "Film [HEVC].mkv"},
+		{"missing raw property", `{n}{" [${video[0].HDR_Format}]"}`, sdr, "Film.mkv"},
+		{"missing raw property with method", `{n}{" [${video[0].HDR_Format.lower()} $vf]"}`, sdr, "Film.mkv"},
+		{"default replaces missing raw property", `{n}{" [${video[0].HDR_Format.default('SDR')}]"}`, sdr, "Film [SDR].mkv"},
+		{"missing track", `{n}{" [${video[1].Format}]"}`, sdr, "Film.mkv"},
+		{"no technical data", `{n}{" [$hdr]"}`, mediainfo.Metadata{}, "Film.mkv"},
+		{"several present values", `{n}{" [$vf $hdr]"}`, hdr, "Film [1080p HDR10].mkv"},
+		{"last of several missing", `{n}{" [$vf $hdr]"}`, sdr, "Film.mkv"},
+		{"first of several missing", `{n}{" [$hdr $vf]"}`, sdr, "Film.mkv"},
+		{"missing technical value beside a title value", `{n}{" [$y $hdr]"}`, sdr, "Film.mkv"},
+		{"missing title value beside a technical value", `{n}{" [$primaryTitle $vf]"}`, sdr, "Film.mkv"},
+		{"default replaces missing value", `{n}{" [$hdr.default('SDR')]"}`, sdr, "Film [SDR].mkv"},
+		{"value emptied by a method", `{n}{" [$hdr.removeAll('HDR10')]"}`, hdr, "Film [].mkv"},
+		{"conditional with missing value", `{n}{hdr ? " [$hdr]" : ""}`, sdr, "Film.mkv"},
+		{"conditional with present value", `{n}{hdr ? " [$hdr]" : ""}`, hdr, "Film [HDR10].mkv"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := FormatAdvancedWithMetadata(
+				test.pattern, "movie.mkv", Candidate{Kind: Movie, Title: "Film", Year: 2024}, test.technical,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("FormatAdvancedWithMetadata() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestExampleTechnicalMetadataProvidesDocumentedBindings(t *testing.T) {
 	technical := ExampleTechnicalMetadata()
 	for _, name := range technicalBindingNames {

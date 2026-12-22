@@ -1697,7 +1697,7 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 		pipeline string
 	}
 	var parts []part
-	var fields []string
+	var available []string
 	start := 0
 	for index := 0; index < len(value); {
 		if value[index] != '$' {
@@ -1721,7 +1721,7 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("invalid interpolation expression")
 		}
-		field, _, pipeline, returnType, _, err := compileFileBotNode(kind, node)
+		field, _, pipeline, returnType, allowsMissing, err := compileFileBotNode(kind, node)
 		if err != nil {
 			return "", err
 		}
@@ -1729,7 +1729,13 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 			pipeline += " | text"
 		}
 		parts = append(parts, part{field: field, pipeline: pipeline})
-		fields = appendUnique(fields, field)
+		check := "." + field
+		if !allowsMissing {
+			if check, err = availabilityCheck(kind, node); err != nil {
+				return "", err
+			}
+		}
+		available = appendUnique(available, check)
 		start = index
 	}
 	if start < len(value) {
@@ -1737,17 +1743,10 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 	}
 
 	var compiled strings.Builder
-	if len(fields) == 1 {
-		compiled.WriteString("{{if .")
-		compiled.WriteString(fields[0])
-		compiled.WriteString("}}")
-	} else if len(fields) > 1 {
-		compiled.WriteString("{{if and")
-		for _, field := range fields {
-			compiled.WriteString(" .")
-			compiled.WriteString(field)
-		}
-		compiled.WriteString("}}")
+	if len(available) == 1 {
+		compiled.WriteString("{{if " + available[0] + "}}")
+	} else if len(available) > 1 {
+		compiled.WriteString("{{if and " + strings.Join(available, " ") + "}}")
 	}
 	for _, current := range parts {
 		if current.field != "" {
@@ -1759,10 +1758,46 @@ func compileInterpolation(kind Kind, value string) (string, error) {
 			writeTemplateLiteral(&compiled, current.value)
 		}
 	}
-	if len(fields) > 0 {
+	if len(available) > 0 {
 		compiled.WriteString("{{end}}")
 	}
 	return compiled.String(), nil
+}
+
+// availabilityCheck returns the template operand that is empty when the value
+// used by node is missing. That is the binding with its indexes and properties,
+// before any method: technical bindings share one map, so only the part in use
+// counts.
+func availabilityCheck(kind Kind, node ast.Expr) (string, error) {
+	field, _, access, _, _, err := compileFileBotNode(kind, methodReceiver(node))
+	if err != nil {
+		return "", err
+	}
+	if access == "" {
+		return "." + field, nil
+	}
+	return "(." + field + access + ")", nil
+}
+
+// methodReceiver returns the part of an expression before its first method.
+func methodReceiver(node ast.Expr) ast.Expr {
+	receiver := node
+	for {
+		switch current := node.(type) {
+		case *ast.CallExpr:
+			node = current.Fun
+			if selector, ok := current.Fun.(*ast.SelectorExpr); ok {
+				node = selector.X
+			}
+			receiver = node
+		case *ast.IndexExpr:
+			node = current.X
+		case *ast.SelectorExpr:
+			node = current.X
+		default:
+			return receiver
+		}
+	}
 }
 
 // interpolationExpression reads the expression that follows a $ and returns
