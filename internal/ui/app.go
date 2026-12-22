@@ -2358,7 +2358,7 @@ func (application *Application) refreshProposedNames() error {
 		if file.Path == "" {
 			proposed, err = expectedName(file.Candidate, options)
 		} else {
-			proposed, err = options.FormatNameWithMetadata(file.Path, file.Candidate, file.Technical)
+			proposed, err = options.FormatNameWithMetadata(file.Path, file.Candidate, files[index].Technical)
 		}
 		if err != nil {
 			files[index].Status = media.Error

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -124,5 +126,36 @@ func TestExpectedEpisodeReportsOtherTemplateErrors(t *testing.T) {
 		[]tmdb.Episode{{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1}})
 	if err == nil || !strings.Contains(err.Error(), "binding y is unavailable") {
 		t.Fatalf("import error = %v", err)
+	}
+}
+
+func TestTemplateChangeUsesTechnicalValuesOfPairedFile(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows command fixture")
+	}
+	application := newTestApplication(t)
+	directory := t.TempDir()
+	executable := filepath.Join(directory, "mediainfo.cmd")
+	output := `{"media":{"track":[{"@type":"General"},{"@type":"Video","Width":"1920","Height":"1080"}]}}`
+	if err := os.WriteFile(executable, []byte("@echo "+output+"\r\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	local := localEpisode(nil)
+	local.Path = filepath.Join(directory, "Show.S01E01.mkv")
+	if err := os.WriteFile(local.Path, []byte("media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	options := application.settings.Load()
+	options.MediaInfoExecutable = executable
+	if err := application.settings.Save(options); err != nil {
+		t.Fatal(err)
+	}
+	application.files = []media.File{local}
+	importTestEpisodes(t, application, 1, "Show", tmdb.Episode{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1})
+
+	saveEpisodeTemplate(t, application, technicalTemplate)
+
+	if got := application.files[0]; got.Status != media.Ready || got.Proposed != "Show S01E01 1080p.mkv" {
+		t.Fatalf("paired row = %s %q: %s", got.Status, got.Proposed, got.Message)
 	}
 }
