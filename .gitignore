@@ -1,6 +1,8 @@
 FileGot.exe
 FileGot.exe~
 FileGot.app/
+/filegot-cli
+/filegot-cli.exe
 *.tar.gz
 *.tar.xz
 cmd/filegot/fyne_metadata_init.go
