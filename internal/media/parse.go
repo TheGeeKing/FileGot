@@ -18,7 +18,7 @@ var (
 	bareEpisodePattern   = regexp.MustCompile(`^0*([1-9]\d{0,2})$`)
 	leadingMarkerPattern = regexp.MustCompile(`(?i)^(?:(\d{1,2})x(\d{1,3})|e0*([1-9]\d{0,3}))(?:\b|[\s._-])([\s._]*-)?`)
 	yearPattern          = regexp.MustCompile(`(?:^|[\s._([{-])((?:19|20)\d{2})(?:$|[\s._)\]}-])`)
-	seasonFolderPattern  = regexp.MustCompile(`(?i)^(?:s(?:eason)?|saison)\s*\d+$`)
+	seasonFolderPattern  = regexp.MustCompile(`(?i)^(?:s(?:eason)?|saison)\s*(\d+)$`)
 	bracketPattern       = regexp.MustCompile(`[\[\{][^\]\}]*[\]\}]`)
 	emptyParenPattern    = regexp.MustCompile(`\(\s*\)`)
 	idContainerPattern   = regexp.MustCompile(`\[[^\]]+\]|\{[^}]+\}|\([^)]*\)`)
@@ -93,10 +93,14 @@ func Parse(path string) Parsed {
 		// A year without a dash after the number is a movie, as in 10x10 (2018).
 		_, year := titleAndYear(base)
 		if hints := ParentHints(path); len(hints) > 0 && (year == 0 || match[4] != "") {
-			return Parsed{
+			parsed := Parsed{
 				Kind: Episode, Query: hints[0].Query, Year: hints[0].Year,
 				Season: atoi(match[1]), Episode: atoi(match[2]), ShowEpisode: atoi(match[3]),
 			}
+			if season, ok := parentSeason(path); ok && parsed.ShowEpisode > 0 {
+				parsed.Season, parsed.Episode, parsed.ShowEpisode = season, parsed.ShowEpisode, 0
+			}
+			return parsed
 		}
 	}
 
@@ -166,6 +170,16 @@ func ParentHints(path string) []Parsed {
 		parent = filepath.Dir(parent)
 	}
 	return hints
+}
+
+// parentSeason is the season of a file directly inside a season folder.
+func parentSeason(path string) (int, bool) {
+	folder := cleanTitle(filepath.Base(filepath.Dir(path)))
+	match := seasonFolderPattern.FindStringSubmatch(folder)
+	if match == nil {
+		return 0, false
+	}
+	return atoi(match[1]), true
 }
 
 func parentFallback(path, query string, year int) (string, int) {
