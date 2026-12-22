@@ -53,9 +53,11 @@ var releaseTags = map[string]struct{}{
 // isAmbiguousTag decides from the context which one a token is.
 var ambiguousTags = map[string]struct{}{"web": {}, "multi": {}, "dual": {}}
 
-// Words that complete an ambiguous tag, as in WEB-DL or Dual Audio.
+// Words that show the ambiguous tag before them is one, as in WEB-DL, Dual Audio
+// or Web 10bit. They do not cut a title by themselves.
 var ambiguousTagSuffixes = map[string]struct{}{
 	"dl": {}, "rip": {}, "audio": {}, "sub": {}, "subs": {},
+	"vf": {}, "vo": {}, "latino": {}, "uhd": {}, "4k": {}, "10bit": {}, "ac3": {},
 }
 
 // Language words that also appear in real titles. Only strip when the token is
