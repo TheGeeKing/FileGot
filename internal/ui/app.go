@@ -57,6 +57,8 @@ type Application struct {
 	manualCheck     bool
 	// executable locates the program an update replaces.
 	executable func() (string, error)
+	// discover finds the video files in added paths.
+	discover func([]string, media.DiscoverOptions) ([]media.File, error)
 	// tasks tracks the matches, name refreshes, renames, update checks and
 	// downloads still running.
 	tasks sync.WaitGroup
@@ -98,8 +100,8 @@ func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Applicat
 	application := &Application{
 		app: app, window: app.NewWindow("FileGot"), settings: store, renamer: renamer,
 		metadataWriter: metadata.NewWriter(), updates: update.NewClient(),
-		executable: currentExecutable,
-		selected:   -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
+		executable: currentExecutable, discover: media.Discover,
+		selected: -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
 	}
 	application.build()
 	return application
@@ -839,8 +841,10 @@ func (application *Application) addPaths(paths []string) {
 
 func (application *Application) addPathsNow(paths []string) {
 	options := application.settings.Load()
-	discovered, err := media.Discover(paths, media.DiscoverOptions{
+	var skipped []error
+	discovered, err := application.discover(paths, media.DiscoverOptions{
 		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden,
+		OnSkip: func(_ string, err error) { skipped = append(skipped, err) },
 	})
 	if err != nil {
 		dialog.ShowError(err, application.window)
@@ -860,7 +864,17 @@ func (application *Application) addPathsNow(paths []string) {
 		application.files = append(application.files, file)
 		added++
 	}
-	application.setStatus(fmt.Sprintf("Added %d video file(s).", added))
+	status := fmt.Sprintf("Added %d video file(s)", added)
+	if len(skipped) > 0 {
+		status += fmt.Sprintf("; skipped %d unreadable subfolder(s)", len(skipped))
+		// Automatic matching replaces the status, so a dialog reports them too.
+		failure := fmt.Errorf("skipped an unreadable subfolder: %w", skipped[0])
+		if len(skipped) > 1 {
+			failure = fmt.Errorf("skipped %d unreadable subfolders", len(skipped))
+		}
+		dialog.ShowError(failure, application.window)
+	}
+	application.setStatus(status + ".")
 	application.reconcileExpectedEpisodes()
 	application.refresh()
 
