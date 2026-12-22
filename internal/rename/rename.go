@@ -453,6 +453,12 @@ func pathKey(path string) string {
 	return path
 }
 
+// SamePath compares paths as the filesystem usually does: without regard to case
+// on Windows.
+func SamePath(left, right string) bool {
+	return samePath(left, right)
+}
+
 func samePath(left, right string) bool {
 	return pathKey(left) == pathKey(right)
 }

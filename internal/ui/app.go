@@ -31,6 +31,7 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/media"
 	"github.com/TheGeeKing/FileGot/internal/mediainfo"
 	"github.com/TheGeeKing/FileGot/internal/metadata"
+	"github.com/TheGeeKing/FileGot/internal/plan"
 	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
@@ -2054,7 +2055,8 @@ func (application *Application) applyOperations(operations []rename.Operation, w
 		var writeErrors []error
 		dated, datesErr := 0, error(nil)
 		if err == nil {
-			metadataFailures, writeErrors = applyEmbeddedMetadataAfterRename(
+			metadataFailures, writeErrors = plan.WriteMetadata(
+				context.Background(),
 				application.metadataWriter.WriteInPlace,
 				operations,
 				pendingMetadata,
@@ -2105,80 +2107,34 @@ func (application *Application) applyOperations(operations []rename.Operation, w
 	})
 }
 
-func applyEmbeddedMetadataAfterRename(
-	write func(path string, values metadata.Values) error,
-	operations []rename.Operation,
-	pending map[string]metadata.Values,
-) (map[string]error, []error) {
-	failures := make(map[string]error)
-	var writeErrors []error
-	for _, operation := range operations {
-		values, ok := pending[operation.From]
-		if !ok {
-			continue
-		}
-		if err := write(operation.To, values); err != nil {
-			failures[operation.From] = err
-			writeErrors = append(writeErrors, fmt.Errorf("%s: %w", operation.To, err))
+// plannedFiles are the files that Rename and Organize apply to: the selected
+// ones, or all of them without a selection.
+func (application *Application) plannedFiles() []media.File {
+	if len(application.selectedRows) == 0 {
+		return application.files
+	}
+	var files []media.File
+	for index, file := range application.files {
+		if application.selectedRows[index] {
+			files = append(files, file)
 		}
 	}
-	return failures, writeErrors
+	return files
 }
 
 func (application *Application) renameOperations() []rename.Operation {
-	operations := make([]rename.Operation, 0, len(application.files))
-	for index, file := range application.files {
-		if len(application.selectedRows) > 0 && !application.selectedRows[index] {
-			continue
-		}
-		if file.Path == "" || file.Status != media.Ready || unchanged(file) {
-			continue
-		}
-		operations = append(operations, rename.Operation{From: file.Path, To: matcher.Destination(file)})
-	}
-	return operations
+	return plan.Rename(application.plannedFiles())
 }
 
-// addFileDates dates the operations when that is enabled, and returns how many
-// have no usable date and so keep their timestamps.
 func (application *Application) addFileDates(operations []rename.Operation) int {
-	options := application.settings.Load()
-	if !options.SetFileDates {
-		return 0
-	}
-	undated := 0
-	for index := range operations {
-		var date time.Time
-		for _, file := range application.files {
-			if pathKey(file.Path) == pathKey(operations[index].From) {
-				date = fileDate(file.Candidate)
-				break
-			}
-		}
-		if date.IsZero() {
-			undated++
-			continue
-		}
-		operations[index].Date = date
-		operations[index].SetCreation = options.SetCreationDate
-	}
-	return undated
+	return plan.AddDates(operations, application.files, application.settings.Load())
 }
 
-// fileDate is the air date of an episode or the release date of a movie, and
-// zero without a full valid one. It is taken at local noon, so that the day
-// stays the same in nearby time zones.
-func fileDate(candidate media.Candidate) time.Time {
-	value := candidate.ReleaseDate
-	if candidate.Kind == media.Episode {
-		value = candidate.AirDate
+func (application *Application) metadataBeforeRename(operations []rename.Operation) map[string]metadata.Values {
+	if application.settings == nil {
+		return nil
 	}
-	day, err := time.Parse(time.DateOnly, value)
-	// Placeholder years such as 0001 do not fit in a file timestamp.
-	if err != nil || day.Year() < 1800 || day.Year() > 2200 {
-		return time.Time{}
-	}
-	return time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, time.Local)
+	return plan.PendingMetadata(operations, application.files, application.settings.Load())
 }
 
 func dateSummary(dated, undated int, failure error) string {
@@ -2193,75 +2149,6 @@ func dateSummary(dated, undated int, failure error) string {
 		summary += " Some file dates could not be set."
 	}
 	return summary
-}
-
-func (application *Application) metadataBeforeRename(operations []rename.Operation) map[string]metadata.Values {
-	options := settings.Defaults()
-	if application.settings != nil {
-		options = application.settings.Load()
-	}
-	if !options.WriteEmbeddedMetadata {
-		return nil
-	}
-	fields := application.embeddedMetadataFields()
-	pending := make(map[string]metadata.Values)
-	for _, operation := range operations {
-		if !metadata.Supported(operation.From) {
-			continue
-		}
-		for _, file := range application.files {
-			if pathKey(file.Path) != pathKey(operation.From) {
-				continue
-			}
-			pending[operation.From] = embeddedMetadata(file, fields)
-			break
-		}
-	}
-	return pending
-}
-
-func embeddedMetadata(file media.File, fields metadata.WriteFields) metadata.Values {
-	candidate := file.Candidate
-	values := metadata.Values{
-		Title: candidate.Title, OriginalTitle: candidate.OriginalTitle,
-		Date: embeddedMetadataDate(candidate), TMDBID: candidate.ID, Overview: candidate.Overview,
-		Genre: candidate.Genre, LawRating: candidate.LawRating,
-		Directors: append([]string(nil), candidate.Directors...),
-		Writers:   append([]string(nil), candidate.Writers...),
-		Actors:    append([]string(nil), candidate.Actors...),
-	}
-	if candidate.Kind == media.Episode {
-		values.Title = candidate.EpisodeTitle
-		values.OriginalTitle = candidate.OriginalEpisodeTitle
-		values.Series = candidate.Title
-		values.Season = candidate.Season
-		values.Episode = candidate.Episode
-		values.TMDBID = candidate.EpisodeTMDBID
-		values.IsEpisode = true
-	}
-	return values.Filtered(fields)
-}
-
-func embeddedMetadataDate(candidate media.Candidate) string {
-	if candidate.Kind == media.Episode {
-		if candidate.AirDate != "" {
-			return candidate.AirDate
-		}
-		if candidate.SeriesYear != 0 {
-			return strconv.Itoa(candidate.SeriesYear)
-		}
-		if candidate.Year != 0 {
-			return strconv.Itoa(candidate.Year)
-		}
-		return ""
-	}
-	if candidate.ReleaseDate != "" {
-		return candidate.ReleaseDate
-	}
-	if candidate.Year != 0 {
-		return strconv.Itoa(candidate.Year)
-	}
-	return ""
 }
 
 func (application *Application) embeddedMetadataFields() metadata.WriteFields {
@@ -2284,7 +2171,7 @@ func (application *Application) markMetadataPending(files []media.File) {
 			continue
 		}
 		differs, err := application.metadataWriter.Differs(
-			file.Path, embeddedMetadata(*file, application.embeddedMetadataFields()),
+			file.Path, plan.EmbeddedMetadata(*file, application.embeddedMetadataFields()),
 		)
 		file.MetadataPending = differs || err != nil
 	}
@@ -2318,7 +2205,7 @@ func (application *Application) writeMetadata() {
 		written := make(map[string]bool, len(files))
 		failed := make(map[string]error, len(files))
 		for _, file := range files {
-			values := embeddedMetadata(file, fields)
+			values := plan.EmbeddedMetadata(file, fields)
 			if err := application.metadataWriter.WriteInPlace(file.Path, values); err != nil {
 				writeErrors = append(writeErrors, fmt.Errorf("%s: %w", file.Path, err))
 				failed[pathKey(file.Path)] = err

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -10,7 +9,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 
-	"github.com/TheGeeKing/FileGot/internal/media"
+	"github.com/TheGeeKing/FileGot/internal/plan"
 	"github.com/TheGeeKing/FileGot/internal/rename"
 )
 
@@ -23,33 +22,7 @@ func (application *Application) organizeOperations() (operations []rename.Operat
 	if application.settings == nil {
 		return nil, 0, nil
 	}
-	options := application.settings.Load()
-	for index, file := range application.files {
-		if len(application.selectedRows) > 0 && !application.selectedRows[index] {
-			continue
-		}
-		if file.Path == "" || file.Status != media.Ready || file.Candidate.ID == 0 || file.Proposed == "" {
-			continue
-		}
-		root := options.LibraryRoot(file.Candidate.Kind)
-		if root == "" {
-			skipped++
-			continue
-		}
-		folders, err := media.LibraryFolders(file.Candidate)
-		if err != nil {
-			return nil, 0, fmt.Errorf("%s: %w", file.Path, err)
-		}
-		destination := filepath.Join(append(append([]string{root}, folders...), file.Proposed)...)
-		// Already in place. Moving into the same folder cannot change the case of
-		// its name, only that of the file.
-		if pathKey(filepath.Dir(file.Path)) == pathKey(filepath.Dir(destination)) &&
-			filepath.Base(file.Path) == file.Proposed {
-			continue
-		}
-		operations = append(operations, rename.Operation{From: file.Path, To: destination, Root: filepath.Clean(root)})
-	}
-	return operations, skipped, nil
+	return plan.Organize(application.plannedFiles(), application.settings.Load())
 }
 
 func (application *Application) canOrganize() bool {
