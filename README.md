@@ -89,7 +89,25 @@ is. **Rename** never moves a file out of its folder.
 ```text
 Movies/Movie Title (Year)/Movie Title (Year).ext
 TV/Series Title (Year)/Season 01/Series Title - S01E02 - Episode Title.ext
+TV/Series Title (Year)/Season 00/Series Title - S00E01 - Special Title.ext
 ```
+
+## Specials
+
+TV specials are TMDB's season 0. They are matched, imported, paired, named with
+the episode pattern, and reverted like any other episode. **Organize** always
+puts them in `Season 00`. FileGot recognizes:
+
+- `S00E01` and `0x01`
+- a numbered label after the show title, such as `Show - Special 1 - Title` or
+  `Show.Specials.E03`
+- `E03`, `03`, or `Special 1` in a `Specials`, `Season 0`, or `S00` folder
+
+A special without a number, such as `Specials/Title.mkv` or
+`Show - Special - Title.mkv`, goes to **Review**, where you enter its episode
+number. Import Show can also pair it by its exact title. Elsewhere, `Special` is
+read as part of the title, as in `Special Victims Unit`. A file that holds both
+specials and regular episodes is not supported.
 
 ## Safety
 

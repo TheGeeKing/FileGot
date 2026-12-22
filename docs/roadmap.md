@@ -44,6 +44,9 @@ the selected next issue into the ready queue.
   versioned journaling, rollback, startup recovery, and durable undo.
 - Library organization initially supports same-filesystem moves only.
   Cross-volume copy, verification, and deletion require a separate design.
+- TV specials are the provider's season 0 and are organized into `Season 00`,
+  the single default. Other layouts belong to media-center support. A special
+  without an episode number goes to Review instead of being guessed.
 - Companion matching is conservative and never guesses between multiple
   possible videos.
 - Artwork is optional, never overwrites existing files, and cannot invalidate
