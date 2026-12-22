@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
@@ -14,7 +15,7 @@ import (
 )
 
 // openManualReview opens Review on file, which has no candidates, with a fake
-// TMDB that knows one show. The returned count is the number of TMDB requests.
+// TMDB that knows one show and one movie. The returned count is the number of TMDB requests.
 func openManualReview(t *testing.T, file media.File) (*Application, *int) {
 	t.Helper()
 	requests := 0
@@ -22,6 +23,8 @@ func openManualReview(t *testing.T, file media.File) (*Application, *int) {
 		requests++
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
+		case "/search/movie":
+			_, _ = writer.Write([]byte(`{"results":[{"id":7,"title":"Show finale","release_date":"2021-01-01"}]}`))
 		case "/search/tv":
 			_, _ = writer.Write([]byte(`{"results":[{"id":42,"name":"Show","first_air_date":"2024-01-01"}]}`))
 		case "/tv/42":
@@ -177,5 +180,67 @@ func TestReviewReplacesParsedEpisodeNumbers(t *testing.T) {
 				t.Fatalf("file = %s, message %q, candidate %#v", file.Status, file.Message, file.Candidate)
 			}
 		})
+	}
+}
+
+func TestReviewAsMovieDropsEpisodeNumbers(t *testing.T) {
+	movie := media.Parsed{Kind: media.Movie, Query: "Show finale", Year: 2021}
+	application, _ := openManualReview(t, media.File{
+		Path: "Show finale 2021.mkv", Status: media.Unmatched, Parsed: movie,
+	})
+	chooseReviewType(t, application, "TV series")
+	reviewEntry(t, application, "Season").SetText("2")
+	reviewEntry(t, application, "Episode").SetText("3")
+	if file := searchAndSelect(t, application); file.Status != media.Ready || file.Candidate.Kind != media.Episode {
+		t.Fatalf("TV choice = %#v", file)
+	}
+
+	application.reviewSelected()
+	chooseReviewType(t, application, "Movie")
+	file := searchAndSelect(t, application)
+
+	if file.Status != media.Ready || file.Candidate.Kind != media.Movie || !reflect.DeepEqual(file.Parsed, movie) {
+		t.Fatalf("movie choice = %#v, want parsed %#v", file, movie)
+	}
+	application.startMatch()
+	application.tasks.Wait()
+	if file := application.files[0]; file.Status != media.Ready || file.Candidate.Kind != media.Movie {
+		t.Fatalf("Match changed the movie: %#v", file)
+	}
+}
+
+func TestReviewAsMovieDropsMultiEpisodeNumbers(t *testing.T) {
+	for name, parsed := range map[string]media.Parsed{
+		"several episodes": {Season: 2, Episode: 1, Episodes: []int{1, 2}, MultiEpisode: true},
+		"show-wide number": {ShowEpisode: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parsed.Kind, parsed.Query = media.Episode, "Show finale"
+			application, _ := openManualReview(t, media.File{Path: "Show.mkv", Status: media.Unmatched, Parsed: parsed})
+			chooseReviewType(t, application, "Movie")
+
+			file := searchAndSelect(t, application)
+
+			want := media.Parsed{Kind: media.Movie, Query: "Show finale"}
+			if file.Status != media.Ready || !reflect.DeepEqual(file.Parsed, want) {
+				t.Fatalf("file = %s, parsed %#v, want %#v", file.Status, file.Parsed, want)
+			}
+		})
+	}
+}
+
+func TestReviewFailureKeepsParsedFile(t *testing.T) {
+	movie := media.Parsed{Kind: media.Movie, Query: "Show finale", Year: 2021}
+	application, _ := openManualReview(t, media.File{
+		Path: "Show finale 2021.mkv", Status: media.Unmatched, Parsed: movie,
+	})
+	chooseReviewType(t, application, "TV series")
+	reviewEntry(t, application, "Season").SetText("2")
+	reviewEntry(t, application, "Episode").SetText("9")
+
+	file := searchAndSelect(t, application)
+
+	if file.Status != media.Error || !reflect.DeepEqual(file.Parsed, movie) {
+		t.Fatalf("file = %s, parsed %#v, want an error and %#v", file.Status, file.Parsed, movie)
 	}
 }

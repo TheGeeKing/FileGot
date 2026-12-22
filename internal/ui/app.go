@@ -1620,10 +1620,16 @@ func (application *Application) reviewSelected() {
 			indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
 		}
 		input[index].Parsed = reviewed
+		if selectedCandidate.Kind == media.Movie {
+			input[index].Parsed = media.Parsed{Kind: media.Movie, Query: file.Parsed.Query, Year: file.Parsed.Year}
+		}
 		message.SetText("Loading metadata…")
 		application.tasks.Go(func() {
 			engine := matcher.New(application.tmdbClient(options.TMDBToken))
 			resolved := engine.ResolveGroup(reviewCtx, input, indices, selectedCandidate, options)
+			if resolved[index].Status != media.Ready {
+				resolved[index].Parsed = file.Parsed
+			}
 			application.markMetadataPending(resolved)
 			fyne.Do(func() {
 				if reviewCtx.Err() != nil {
