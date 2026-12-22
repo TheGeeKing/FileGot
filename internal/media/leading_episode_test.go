@@ -23,6 +23,7 @@ func TestParseLeadingEpisodeNumber(t *testing.T) {
 		{filepath.Join("Lost", "E05.mkv"), showWide},
 		{filepath.Join("Lost", "Season 2", "e05 - Title.mkv"), Parsed{Kind: Episode, Query: "Lost", Season: 2, Episode: 5}},
 		{filepath.Join("Lost", "Saison 02", "E05.mkv"), Parsed{Kind: Episode, Query: "Lost", Season: 2, Episode: 5}},
+		{filepath.Join("Lost", "Season 2 Web", "E05.mkv"), Parsed{Kind: Episode, Query: "Lost", Season: 2, Episode: 5}},
 		{filepath.Join("Lost", "S00", "E05.mkv"), Parsed{Kind: Episode, Query: "Lost", Episode: 5}},
 		{filepath.Join("Lost", "E05.Title.1080p.mkv"), showWide},
 		{filepath.Join("Lost", "E05 - Part E2.mkv"), showWide},
