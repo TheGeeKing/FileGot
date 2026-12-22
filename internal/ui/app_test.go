@@ -808,6 +808,131 @@ func TestManualExpectedPairingCanChangeAndRemove(t *testing.T) {
 	}
 }
 
+func TestRemovingManualPairingRestoresParsedIdentity(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		episodes []int
+	}{
+		{name: "single pairing", episodes: []int{3}},
+		{name: "changed pairing", episodes: []int{3, 4}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			application := newTestApplication(t)
+			if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
+				{Name: "Three", SeasonNumber: 1, EpisodeNumber: 3},
+				{Name: "Four", SeasonNumber: 1, EpisodeNumber: 4},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			path := `C:\media\Show.S01E05.mkv`
+			original := media.Parsed{Kind: media.Episode, Query: "Show", Season: 1, Episode: 5}
+			application.files = append(application.files, media.File{Path: path, Parsed: original})
+			localIndex := func() int {
+				return slices.IndexFunc(application.files, func(file media.File) bool { return file.Path == path })
+			}
+
+			for _, episode := range test.episodes {
+				expected := slices.IndexFunc(application.files, func(file media.File) bool {
+					return file.IsExpectedEpisode() && file.Candidate.Episode == episode
+				})
+				if err := application.pairExpected(localIndex(), expected); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := application.unpairExpected(localIndex()); err != nil {
+				t.Fatal(err)
+			}
+			if got := application.files[localIndex()].Parsed; !reflect.DeepEqual(got, original) {
+				t.Errorf("parsed identity after removing the pairing = %#v, want %#v", got, original)
+			}
+
+			application.reconcileExpectedEpisodes()
+			if file := application.files[localIndex()]; file.IsEpisodePairing() {
+				t.Errorf("file was paired again with S%02dE%02d", file.Candidate.Season, file.Candidate.Episode)
+			}
+			waiting := []int{}
+			for _, file := range application.files {
+				if file.IsExpectedEpisode() {
+					waiting = append(waiting, file.Parsed.Episode)
+				}
+			}
+			slices.Sort(waiting)
+			if !slices.Equal(waiting, []int{3, 4}) {
+				t.Errorf("expected episodes = %v, want [3 4]", waiting)
+			}
+		})
+	}
+}
+
+func TestRemovingPairingAfterRenameUsesTheNewFilename(t *testing.T) {
+	application := newTestApplication(t)
+	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
+		{Name: "Three", SeasonNumber: 1, EpisodeNumber: 3},
+		{Name: "Five", SeasonNumber: 1, EpisodeNumber: 5},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join("media", "Show.S01E05.mkv")
+	destination := filepath.Join("media", "Show - S01E03 - Three.mkv")
+	application.files = append(application.files, media.File{Path: source, Parsed: media.Parse(source)})
+	if err := application.pairExpected(2, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	application.files = filesAfterSuccessfulRename(application.files,
+		[]rename.Operation{{From: source, To: destination}},
+		map[string]error{source: errors.New("write failed")})
+	localIndex := func() int {
+		return slices.IndexFunc(application.files, func(file media.File) bool { return file.Path == destination })
+	}
+	if err := application.unpairExpected(localIndex()); err != nil {
+		t.Fatal(err)
+	}
+	application.reconcileExpectedEpisodes()
+
+	file := application.files[localIndex()]
+	if !file.IsEpisodePairing() || file.Candidate.Season != 1 || file.Candidate.Episode != 3 {
+		t.Fatalf("renamed file is paired with S%02dE%02d as %q, want S01E03",
+			file.Candidate.Season, file.Candidate.Episode, file.Proposed)
+	}
+}
+
+func TestReleasedExpectedEpisodeKeepsItsShowWideNumber(t *testing.T) {
+	application := newTestApplication(t)
+	path := filepath.Join("media", "Show.E05.mkv")
+	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
+	var episodes []tmdb.Episode
+	for number := 1; number <= 5; number++ {
+		episodes = append(episodes, tmdb.Episode{
+			Name: fmt.Sprintf("Title %d", number), SeasonNumber: 1, EpisodeNumber: number,
+		})
+	}
+	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, episodes); err != nil {
+		t.Fatal(err)
+	}
+	localIndex := func() int {
+		return slices.IndexFunc(application.files, func(file media.File) bool { return file.Path == path })
+	}
+	if file := application.files[localIndex()]; !file.IsEpisodePairing() || file.Candidate.Episode != 5 {
+		t.Fatalf("file was not paired with S01E05 on import: %#v", file)
+	}
+
+	third := slices.IndexFunc(application.files, func(file media.File) bool {
+		return file.IsExpectedEpisode() && file.Candidate.Episode == 3
+	})
+	if err := application.pairExpected(localIndex(), third); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.unpairExpected(localIndex()); err != nil {
+		t.Fatal(err)
+	}
+	application.reconcileExpectedEpisodes()
+
+	if file := application.files[localIndex()]; !file.IsEpisodePairing() || file.Candidate.Episode != 5 {
+		t.Fatalf("file was not paired with S01E05 again: %#v", file)
+	}
+}
+
 func TestBulkExpectedAlignmentPreservesSelectionOrder(t *testing.T) {
 	application := newTestApplication(t)
 	if _, err := application.importEpisodes(tmdb.Show{ID: 1, Name: "Show"}, []tmdb.Episode{
