@@ -958,7 +958,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 
 		localMatches := 0
 		for _, candidate := range application.files {
-			if isUnpairedEpisodeFile(candidate) && !namesAnotherShow(candidate, application.files[expectedIndex]) &&
+			if isUnpairedEpisodeFile(candidate) && competesForExpected(candidate, local, application.files[expectedIndex]) &&
 				candidate.Parsed.Season == local.Parsed.Season && candidate.Parsed.Episode == local.Parsed.Episode {
 				localMatches++
 			}
@@ -1000,7 +1000,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 			candidateEpisode, candidateFound := showEpisodeNumber(candidate)
 			if !candidate.Imported && !candidate.Parsed.MultiEpisode && candidateFound &&
 				candidateEpisode == showEpisode &&
-				!namesAnotherShow(candidate, application.files[expectedIndex]) {
+				competesForExpected(candidate, local, application.files[expectedIndex]) {
 				matchingLocals++
 			}
 		}
@@ -1039,7 +1039,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 		for _, candidate := range application.files {
 			candidateEpisode, candidateFound := leadingEpisodeNumber(candidate)
 			if !candidate.Imported && !candidate.Parsed.MultiEpisode && candidateFound && candidateEpisode == episode &&
-				!namesAnotherShow(candidate, application.files[expectedIndex]) {
+				competesForExpected(candidate, local, application.files[expectedIndex]) {
 				matchingLocals++
 			}
 		}
@@ -1077,7 +1077,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 		for _, candidate := range application.files {
 			if !candidate.Imported && candidate.Path != "" && !candidate.Parsed.MultiEpisode &&
 				filenameContainsEpisodeTitle(candidate.Path, application.files[expectedIndex].Candidate.EpisodeTitle) &&
-				!namesAnotherShow(candidate, application.files[expectedIndex]) {
+				competesForExpected(candidate, local, application.files[expectedIndex]) {
 				matchingLocals++
 			}
 		}

@@ -103,16 +103,66 @@ func TestImportEpisodesPairsFilesOfTheSameShow(t *testing.T) {
 	}
 }
 
-func TestFilesOfAnotherShowDoNotMakePairingAmbiguous(t *testing.T) {
-	application := newTestApplication(t)
-	application.files = []media.File{
-		localFile("media", "Breaking.Bad.S01E01.mkv"),
-		localFile("media", "The.Office.S01E01.mkv"),
-	}
+func matchedElsewhere(file media.File) media.File {
+	file.Candidate = media.Candidate{ID: 7, Kind: media.Episode, Title: "Matched"}
+	file.Status = media.Ready
+	return file
+}
 
-	importTestEpisodes(t, application, 42, "The Office", tmdb.Episode{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1})
+func TestFilesOfAnotherShowOnlyYieldToFilesOfTheImportedShow(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		skipped, named, unnamed media.File
+	}{
+		"season and episode": {
+			skipped: localFile("Breaking.Bad.S01E01.mkv"),
+			named:   localFile("The.Office.S01E01.mkv"),
+			unnamed: localFile("Breaking Bad", "S01E01.mkv"),
+		},
+		"matched season and episode": {
+			skipped: matchedElsewhere(localFile("The Sopranos", "S01E01.mkv")),
+			named:   localFile("The Office", "S01E01.mkv"),
+			unnamed: localFile("Breaking Bad", "S01E01.mkv"),
+		},
+		"show-wide number": {
+			skipped: localFile("Breaking.Bad.E3.mkv"),
+			named:   localFile("The.Office.E3.mkv"),
+			unnamed: localFile("Breaking Bad", "03.mkv"),
+		},
+		"leading number": {
+			skipped: matchedElsewhere(localFile("01-Other.mkv")),
+			named:   localFile("The Office", "01-Thing.mkv"),
+			unnamed: localFile("Breaking Bad", "01-Thing.mkv"),
+		},
+		"episode title": {
+			skipped: matchedElsewhere(localFile("Pilot.mkv")),
+			named:   localFile("The.Office.S09E09.Pilot.mkv"),
+			unnamed: localFile("Breaking Bad", "Pilot.mkv"),
+		},
+	} {
+		for _, local := range []struct {
+			name string
+			file media.File
+			want bool
+		}{
+			{name: "named", file: testCase.named, want: true},
+			{name: "unnamed", file: testCase.unnamed},
+		} {
+			t.Run(name+"/"+local.name, func(t *testing.T) {
+				application := newTestApplication(t)
+				application.files = []media.File{testCase.skipped, local.file}
 
-	if len(application.files) != 2 || application.files[0].IsEpisodePairing() || !application.files[1].IsEpisodePairing() {
-		t.Fatalf("files = %#v", application.files)
+				importTestEpisodes(t, application, 42, "The Office",
+					tmdb.Episode{Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1},
+					tmdb.Episode{Name: "Diversity Day", SeasonNumber: 1, EpisodeNumber: 2},
+					tmdb.Episode{Name: "Health Care", SeasonNumber: 1, EpisodeNumber: 3},
+				)
+
+				if application.files[0].IsEpisodePairing() || application.files[1].IsEpisodePairing() != local.want {
+					t.Fatalf("paired %q=%t %q=%t, want only the second to be %t",
+						testCase.skipped.Path, application.files[0].IsEpisodePairing(),
+						local.file.Path, application.files[1].IsEpisodePairing(), local.want)
+				}
+			})
+		}
 	}
 }
