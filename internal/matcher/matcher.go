@@ -250,10 +250,25 @@ func (matcher *Matcher) ResolveGroup(
 
 // EpisodeGroupIndices returns the files that choosing candidate for selected
 // also applies to: those with the same title, and those whose own title or
-// folder names the candidate.
+// folder names the candidate. A ready file with another title keeps its match
+// unless it is in a season folder of the candidate.
 func EpisodeGroupIndices(files []media.File, selected int, candidate media.Candidate) []int {
 	members, _ := splitByCandidate(files, relatedEpisodeIndices(files, selected), selected, candidate, media.ParentHints)
-	return members
+	title := parsedKey(files[selected].Parsed)
+	return slices.DeleteFunc(members, func(index int) bool {
+		file := files[index]
+		return index != selected && file.Status == media.Ready &&
+			hasFilenameTitle(file) && parsedKey(file.Parsed) != title &&
+			!namesCandidate(file, candidate, seasonFolderHints)
+	})
+}
+
+// namesCandidate reports whether the title of file, or one that folderHints
+// returns for it, is candidate's.
+func namesCandidate(file media.File, candidate media.Candidate, folderHints func(path string) []media.Parsed) bool {
+	return slices.ContainsFunc(append(folderHints(file.Path), file.Parsed), func(parsed media.Parsed) bool {
+		return candidateMatches(parsed, candidate)
+	})
 }
 
 // splitByTitle separates the files with the same title as the first one.
@@ -282,10 +297,7 @@ func splitByCandidate(
 	named := make(map[int]bool)
 	titles := make(map[string]bool)
 	for _, index := range indices {
-		named[index] = index == selected || slices.ContainsFunc(
-			append(folderHints(files[index].Path), files[index].Parsed),
-			func(parsed media.Parsed) bool { return candidateMatches(parsed, candidate) },
-		)
+		named[index] = index == selected || namesCandidate(files[index], candidate, folderHints)
 		if named[index] {
 			titles[parsedKey(files[index].Parsed)] = true
 		}

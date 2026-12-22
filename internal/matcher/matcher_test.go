@@ -764,3 +764,59 @@ func TestMatchTrustsTheShowFolderAboveATaggedSeasonFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewGroupKeepsReadyFilesWithAnotherTitle(t *testing.T) {
+	ready := func(file media.File) media.File {
+		file.Status = media.Ready
+		return file
+	}
+	downloads := media.Candidate{ID: 1, Kind: media.Episode, Title: "Downloads"}
+	show := media.Candidate{ID: 2, Kind: media.Episode, Title: "Show"}
+	for name, test := range map[string]struct {
+		files     []media.File
+		candidate media.Candidate
+		want      []int
+	}{
+		"ready file of another show": {
+			[]media.File{
+				parsedFile("Downloads", "Office.US.S01E01.mkv"),
+				ready(parsedFile("Downloads", "Breaking.Bad.S01E01.mkv")),
+			}, downloads, []int{0},
+		},
+		"ready file sharing its title with an unresolved one": {
+			[]media.File{
+				parsedFile("Downloads", "Office.US.S01E01.mkv"),
+				ready(parsedFile("Downloads", "Breaking.Bad.S01E01.mkv")),
+				parsedFile("Downloads", "Breaking.Bad.S01E09.mkv"),
+			}, downloads, []int{0, 2},
+		},
+		"unresolved files in a show folder": {
+			[]media.File{
+				parsedFile("Show", "One.S01E01.mkv"),
+				parsedFile("Show", "Two.S01E02.mkv"),
+			}, show, []int{0, 1},
+		},
+		"ready files that belong to the show": {
+			[]media.File{
+				parsedFile("Show", "Season 1", "One.S01E01.mkv"),
+				ready(parsedFile("Show", "Season 1", "Two.S01E02.mkv")),
+				ready(parsedFile("Show", "Show.S01E03.mkv")),
+				ready(parsedFile("Show", "S01E04.mkv")),
+			}, show, []int{0, 1, 2, 3},
+		},
+		"ready file with the selected title": {
+			[]media.File{
+				parsedFile("Downloads", "Office.US.S01E01.mkv"),
+				ready(parsedFile("Downloads", "Office.US.S01E02.mkv")),
+			}, downloads, []int{0, 1},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := EpisodeGroupIndices(test.files, 0, test.candidate)
+			slices.Sort(got)
+			if !slices.Equal(got, test.want) {
+				t.Errorf("group = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
