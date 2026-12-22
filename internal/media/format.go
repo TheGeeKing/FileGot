@@ -86,6 +86,15 @@ func episodeNumbers(candidate Candidate) string {
 	if consecutive(episodes) {
 		return fmt.Sprintf("%02d-E%02d", episodes[0], episodes[len(episodes)-1])
 	}
+	return episodeChain(candidate)
+}
+
+// episodeChain is episodeNumbers without ranges: "01E02E03".
+func episodeChain(candidate Candidate) string {
+	episodes := candidate.Episodes
+	if len(episodes) < 2 {
+		return fmt.Sprintf("%02d", candidate.Episode)
+	}
 	numbers := make([]string, len(episodes))
 	for index, episode := range episodes {
 		numbers[index] = fmt.Sprintf("%02d", episode)
