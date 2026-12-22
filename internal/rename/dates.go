@@ -44,15 +44,20 @@ func (manager *Manager) ApplyDates() (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("load rename history: %w", err)
 	}
-	if stored.Pending != nil {
+	if stored.Pending != nil && manager.applied == "" {
 		return 0, ErrPendingRecovery
 	}
 	if len(stored.Batches) == 0 {
 		return 0, errors.New("there is no completed rename to date")
 	}
+	batch := stored.Batches[len(stored.Batches)-1]
+	// Another process may have added a batch since.
+	if index := stored.batchIndex(manager.applied); index >= 0 {
+		batch = stored.Batches[index]
+	}
 	dated := 0
 	var failures []error
-	for _, file := range stored.Batches[len(stored.Batches)-1].Files {
+	for _, file := range batch.Files {
 		if file.Dates == nil || file.RevertedAt != nil {
 			continue
 		}

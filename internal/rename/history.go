@@ -76,6 +76,11 @@ func (manager *Manager) Inspect(id string) (Batch, error) {
 // original names. If any of them cannot safely be reverted, none is. With
 // ErrDatesNotRestored the files are back, but not every timestamp is.
 func (manager *Manager) Revert(id string, files []int) error {
+	release, err := manager.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
 	stored, err := manager.load()
 	if err != nil {
 		return fmt.Errorf("load rename history: %w", err)

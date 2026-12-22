@@ -1,0 +1,75 @@
+package rename
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// ErrBusy reports that another FileGot, such as the command line or the window,
+// is changing files at the moment.
+var ErrBusy = errors.New("another FileGot is renaming files; try again once it has finished")
+
+const lockRetryDelay = 20 * time.Millisecond
+
+// lock keeps other processes from changing the history, and from taking the
+// transaction in progress for an interrupted one, until release is called. The
+// system drops it if this process dies. The lock file itself stays: removing it
+// would let two processes lock different files.
+func (manager *Manager) lock() (release func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(manager.journalPath), 0o700); err != nil {
+		return nil, fmt.Errorf("lock rename history: %w", err)
+	}
+	deadline := time.Now().Add(manager.lockWait)
+	for {
+		file, err := openLocked(manager.lockPath(), true)
+		if err == nil {
+			return func() { _ = file.Close() }, nil
+		}
+		if !errors.Is(err, ErrBusy) {
+			return nil, fmt.Errorf("lock rename history: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return nil, ErrBusy
+		}
+		time.Sleep(lockRetryDelay)
+	}
+}
+
+func (manager *Manager) lockPath() string {
+	return manager.journalPath + ".lock"
+}
+
+// loadIdle reads the history like load, but returns ErrBusy while another
+// process works on the pending transaction, so that one it returns was
+// interrupted. It creates nothing.
+func (manager *Manager) loadIdle() (history, error) {
+	stored, err := manager.load()
+	if err != nil || stored.Pending == nil {
+		return stored, err
+	}
+	file, err := openLocked(manager.lockPath(), false)
+	if errors.Is(err, os.ErrNotExist) {
+		// Versions without a lock wrote the journal.
+		return stored, nil
+	}
+	if err != nil {
+		return stored, err
+	}
+	defer file.Close()
+	// It may have completed since it was read.
+	return manager.load()
+}
+
+// retryTransient repeats an access to the journal that failed because another
+// process had it open, which only happens on Windows.
+func retryTransient(access func() error) error {
+	err := access()
+	for attempt := 0; attempt < 50 && transient(err); attempt++ {
+		time.Sleep(lockRetryDelay)
+		err = access()
+	}
+	return err
+}
