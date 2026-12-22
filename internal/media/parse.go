@@ -220,6 +220,10 @@ func titleAndYear(value string) (string, int) {
 		return cleanTitle(value), 0
 	}
 	beforeYear := len(titleWords(strings.TrimRight(value[:start], " ._-([{")))
+	if beforeYear == 0 {
+		// The title follows the year, as in 2024 - Madame Web.
+		beforeYear = noYear
+	}
 	return joinTitle(titleWords(value[:start]+" "+value[end:]), beforeYear), year
 }
 
