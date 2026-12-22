@@ -939,7 +939,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 	options := application.settings.Load()
 	for localIndex := 0; localIndex < len(application.files); localIndex++ {
 		local := application.files[localIndex]
-		if !isUnpairedEpisodeFile(local) {
+		if !isUnpairedEpisodeFile(local) || !hasEpisodeIdentifier(local) {
 			continue
 		}
 
@@ -947,7 +947,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 		for index, expected := range application.files {
 			if !expected.IsExpectedEpisode() ||
 				expected.Parsed.Season != local.Parsed.Season || expected.Parsed.Episode != local.Parsed.Episode ||
-				namesAnotherShow(local, expected) {
+				neverPairs(local, expected) {
 				continue
 			}
 			if expectedIndex >= 0 {
@@ -962,7 +962,8 @@ func (application *Application) reconcileExpectedEpisodes() {
 
 		localMatches := 0
 		for _, candidate := range application.files {
-			if isUnpairedEpisodeFile(candidate) && competesForExpected(candidate, local, application.files[expectedIndex]) &&
+			if isUnpairedEpisodeFile(candidate) && hasEpisodeIdentifier(candidate) &&
+				competesForExpected(candidate, local, application.files[expectedIndex]) &&
 				candidate.Parsed.Season == local.Parsed.Season && candidate.Parsed.Episode == local.Parsed.Episode {
 				localMatches++
 			}
@@ -986,7 +987,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 		expectedIndex := -1
 		for index, expected := range application.files {
 			if !expected.IsExpectedEpisode() || expected.Parsed.ShowEpisode != showEpisode ||
-				namesAnotherShow(local, expected) {
+				neverPairs(local, expected) {
 				continue
 			}
 			if expectedIndex >= 0 {
@@ -1026,7 +1027,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 		expectedIndex := -1
 		for index, expected := range application.files {
 			if !expected.IsExpectedEpisode() || expected.Candidate.Episode != episode ||
-				namesAnotherShow(local, expected) {
+				neverPairs(local, expected) {
 				continue
 			}
 			if expectedIndex >= 0 {
@@ -1065,7 +1066,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 		for index, expected := range application.files {
 			if !expected.IsExpectedEpisode() ||
 				!filenameContainsEpisodeTitle(local.Path, expected.Candidate.EpisodeTitle) ||
-				namesAnotherShow(local, expected) {
+				neverPairs(local, expected) {
 				continue
 			}
 			if expectedIndex >= 0 {
@@ -1098,11 +1099,15 @@ func (application *Application) reconcileExpectedEpisodes() {
 // hasEpisodeIdentifier reports whether the filename gives both a season and an
 // episode, so that any other number in it belongs to the title.
 func hasEpisodeIdentifier(file media.File) bool {
-	return file.Parsed.Kind == media.Episode && file.Parsed.ShowEpisode == 0
+	return file.Parsed.Kind == media.Episode && file.Parsed.ShowEpisode == 0 && !file.Parsed.UnnumberedSpecial()
 }
 
 func leadingEpisodeNumber(file media.File) (int, bool) {
 	if hasEpisodeIdentifier(file) {
+		return 0, false
+	}
+	// In 24 - Special - Title, unlike 01 - Title, the number is the show.
+	if file.Parsed.UnnumberedSpecial() && media.Parse(filepath.Base(file.Path)).Kind == media.Episode {
 		return 0, false
 	}
 	filename := strings.TrimSuffix(filepath.Base(file.Path), filepath.Ext(file.Path))
@@ -1118,7 +1123,8 @@ func showEpisodeNumber(file media.File) (int, bool) {
 	if file.Parsed.ShowEpisode > 0 {
 		return file.Parsed.ShowEpisode, true
 	}
-	if hasEpisodeIdentifier(file) {
+	// Specials have no show-wide number.
+	if hasEpisodeIdentifier(file) || file.Parsed.UnnumberedSpecial() {
 		return 0, false
 	}
 	filename := strings.TrimSuffix(filepath.Base(file.Path), filepath.Ext(file.Path))

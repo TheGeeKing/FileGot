@@ -72,10 +72,20 @@ func namesAnotherShow(local, expected media.File) bool {
 	return relateShow(local, expected) == anotherShow
 }
 
+// neverPairs reports whether automatic pairing must not consider local for
+// expected: they are from different shows, or local is a special whose number is
+// unknown and expected a regular episode.
+func neverPairs(local, expected media.File) bool {
+	return local.Parsed.UnnumberedSpecial() && expected.Candidate.Season != 0 || namesAnotherShow(local, expected)
+}
+
 // competesForExpected reports whether other, which has the same episode number or
 // title as local, makes pairing local with expected ambiguous. A file of another
 // show does not when local is known to belong to the right one.
 func competesForExpected(other, local, expected media.File) bool {
+	if other.Parsed.UnnumberedSpecial() && expected.Candidate.Season != 0 {
+		return false
+	}
 	return !namesAnotherShow(other, expected) || relateShow(local, expected) != sameShow
 }
 

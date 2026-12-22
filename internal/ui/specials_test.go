@@ -1,0 +1,212 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"fyne.io/fyne/v2/test"
+
+	"github.com/TheGeeKing/FileGot/internal/media"
+	"github.com/TheGeeKing/FileGot/internal/tmdb"
+)
+
+var (
+	journey = tmdb.Episode{ID: 20, Name: "The Journey", SeasonNumber: 0, EpisodeNumber: 1}
+	answers = tmdb.Episode{ID: 21, Name: "Answers", SeasonNumber: 0, EpisodeNumber: 2}
+	pilot   = tmdb.Episode{ID: 30, Name: "Pilot", SeasonNumber: 1, EpisodeNumber: 1}
+	tabula  = tmdb.Episode{ID: 31, Name: "Tabula Rasa", SeasonNumber: 1, EpisodeNumber: 2}
+)
+
+func TestImportShowPairsSpecials(t *testing.T) {
+	for path, want := range map[string]string{
+		"Lost.S00E01.mkv":                                "Lost - S00E01 - The Journey.mkv",
+		"Lost.0x02.mkv":                                  "Lost - S00E02 - Answers.mkv",
+		"Lost.Specials.S00E02.mkv":                       "Lost - S00E02 - Answers.mkv",
+		"Lost - Special 1.mkv":                           "Lost - S00E01 - The Journey.mkv",
+		filepath.Join("Lost", "Specials", "E01.mkv"):     "Lost - S00E01 - The Journey.mkv",
+		filepath.Join("Lost", "Season 0", "02.mkv"):      "Lost - S00E02 - Answers.mkv",
+		filepath.Join("Lost", "Specials", "l.0x01.mkv"):  "Lost - S00E01 - The Journey.mkv",
+		filepath.Join("Lost", "Specials", "Answers.mkv"): "Lost - S00E02 - Answers.mkv",
+		// The leading number of a special never means a regular episode.
+		filepath.Join("Lost", "Specials", "01 - Bonus.mkv"): "Lost - S00E01 - The Journey.mkv",
+	} {
+		t.Run(path, func(t *testing.T) {
+			application := newTestApplication(t)
+			application.files = []media.File{localFile(path)}
+
+			importTestEpisodes(t, application, 42, "Lost", journey, answers, pilot, tabula)
+
+			if len(application.files) != 4 {
+				t.Fatalf("%d rows, want 4", len(application.files))
+			}
+			file := application.files[0]
+			if !file.IsEpisodePairing() || file.Proposed != want || file.Status != media.Ready {
+				t.Fatalf("file = %s %q (%s), want %q", file.Status, file.Proposed, file.Message, want)
+			}
+		})
+	}
+}
+
+func TestSpecialsAreNotPairedWithRegularEpisodes(t *testing.T) {
+	zero := tmdb.Episode{Name: "Recap", SeasonNumber: 0, EpisodeNumber: 0}
+	for _, path := range []string{
+		filepath.Join("Lost", "Specials", "01 - Bonus.mkv"),
+		filepath.Join("Lost", "Specials", "01.mkv"),
+		filepath.Join("Lost", "Specials", "E01.mkv"),
+		filepath.Join("Lost", "Specials", "001 - Bonus.mkv"),
+		filepath.Join("Lost", "Specials", "Making of the Pilot.mkv"),
+		filepath.Join("Lost", "Specials", "Bonus.mkv"),
+	} {
+		t.Run(path, func(t *testing.T) {
+			application := newTestApplication(t)
+			application.files = []media.File{localFile(path)}
+
+			importTestEpisodes(t, application, 42, "Lost", zero, pilot, tabula)
+
+			if application.files[0].IsEpisodePairing() {
+				t.Fatalf("paired with %q", application.files[0].Proposed)
+			}
+		})
+	}
+}
+
+func TestUnnumberedSpecialDoesNotBlockARegularEpisode(t *testing.T) {
+	application := newTestApplication(t)
+	application.files = []media.File{
+		localFile("Lost", "Season 1", "01-Something.mkv"),
+		localFile("Lost", "Specials", "01-Bonus.mkv"),
+	}
+
+	importTestEpisodes(t, application, 42, "Lost", pilot, tabula)
+
+	if !application.files[0].IsEpisodePairing() || application.files[1].IsEpisodePairing() {
+		t.Fatalf("paired = %t and %t, want only the regular episode",
+			application.files[0].IsEpisodePairing(), application.files[1].IsEpisodePairing())
+	}
+}
+
+func TestSpecialWithoutANumberCanBePairedByHandAndUnpaired(t *testing.T) {
+	application := newTestApplication(t)
+	local := localFile("Lost", "Specials", "Bonus.mkv")
+	application.files = []media.File{local}
+	importTestEpisodes(t, application, 42, "Lost", journey, answers)
+
+	if err := application.pairExpected(0, 2); err != nil {
+		t.Fatal(err)
+	}
+	if file := application.files[0]; file.Proposed != "Lost - S00E02 - Answers.mkv" || file.Parsed.UnnumberedSpecial() {
+		t.Fatalf("paired file = %#v", file)
+	}
+	if err := application.unpairExpected(0); err != nil {
+		t.Fatal(err)
+	}
+	if !application.files[0].Parsed.UnnumberedSpecial() || len(application.files) != 3 {
+		t.Fatalf("files = %#v", application.files)
+	}
+}
+
+func TestReviewAsksForTheNumberOfASpecial(t *testing.T) {
+	file := localFile("Show", "Specials", "Bonus.mkv")
+	file.Status = media.Review
+	application, requests := openManualReview(t, file)
+
+	test.Tap(overlayButton(t, application, "Search"))
+	application.tasks.Wait()
+	if *requests != 0 || !dialogShows(application, "episode must be") {
+		t.Fatalf("requests = %d, want none before an episode number is entered", *requests)
+	}
+	if season := reviewEntry(t, application, "Season").Text; season != "0" {
+		t.Errorf("season = %q, want 0", season)
+	}
+	reviewEntry(t, application, "Episode").SetText("1")
+
+	if got := searchAndSelect(t, application); got.Status != media.Ready || got.Proposed != "Show - S00E01 - Special.mkv" {
+		t.Fatalf("file = %s %q (%s)", got.Status, got.Proposed, got.Message)
+	}
+}
+
+func TestOrganizeSpecialsAndRevert(t *testing.T) {
+	application, _, tvRoot := organizeFixture(t, false, true)
+	source := filepath.Join(filepath.Dir(tvRoot), "Lost.S00E01.mkv")
+	if err := os.WriteFile(source, []byte("special"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application.files = []media.File{localFile(source)}
+	if _, err := application.importEpisodes(
+		tmdb.Show{ID: 42, Name: "Lost", FirstAirDate: "2004-09-22"}, []tmdb.Episode{journey},
+	); err != nil {
+		t.Fatal(err)
+	}
+	application.refresh()
+
+	application.confirmOrganize()
+	confirmDialog(t, application)
+	application.tasks.Wait()
+
+	destination := filepath.Join(tvRoot, "Lost (2004)", "Season 00", "Lost - S00E01 - The Journey.mkv")
+	if content, err := os.ReadFile(destination); err != nil || string(content) != "special" {
+		t.Fatalf("destination = %q, %v", content, err)
+	}
+	assertRevertRestores(t, application, source)
+	if left, err := os.ReadDir(tvRoot); err != nil || len(left) != 0 {
+		t.Errorf("the library still holds %v, %v", left, err)
+	}
+}
+
+func TestRenamedSpecialCanBeReverted(t *testing.T) {
+	application := newTestApplication(t)
+	application.window.Show()
+	t.Cleanup(application.window.Close)
+	source := filepath.Join(t.TempDir(), "Lost.0x01.mkv")
+	if err := os.WriteFile(source, []byte("special"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application.files = []media.File{localFile(source)}
+	importTestEpisodes(t, application, 42, "Lost", journey)
+
+	application.applyRename()
+	application.tasks.Wait()
+
+	if _, err := os.Stat(filepath.Join(filepath.Dir(source), "Lost - S00E01 - The Journey.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	assertRevertRestores(t, application, source)
+}
+
+// assertRevertRestores reverts the only batch in the history.
+func assertRevertRestores(t *testing.T, application *Application, source string) {
+	t.Helper()
+	batches, err := application.renamer.History()
+	if err != nil || len(batches) != 1 {
+		t.Fatalf("history = %#v, %v", batches, err)
+	}
+	application.showBatch(batches[0].ID)
+	test.Tap(overlayButton(t, application, "Revert All"))
+	confirmDialog(t, application)
+	application.tasks.Wait()
+	if _, err := os.Stat(source); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnknownNumberIsNotEpisodeZero(t *testing.T) {
+	zero := tmdb.Episode{Name: "Recap", SeasonNumber: 0, EpisodeNumber: 0}
+	twentyFourth := tmdb.Episode{Name: "Extra", SeasonNumber: 0, EpisodeNumber: 24}
+	for path, want := range map[string]string{
+		"24.E02.mkv":                 "24 - S01E02 - Tabula Rasa.mkv", // a show-wide number has no season yet
+		"24.S00E00.mkv":              "",
+		"24 - Special - Unknown.mkv": "",
+	} {
+		t.Run(path, func(t *testing.T) {
+			application := newTestApplication(t)
+			application.files = []media.File{localFile(path)}
+
+			importTestEpisodes(t, application, 42, "24", zero, twentyFourth, pilot, tabula)
+
+			if got := application.files[0]; got.Proposed != want {
+				t.Fatalf("proposed %q, want %q", got.Proposed, want)
+			}
+		})
+	}
+}
