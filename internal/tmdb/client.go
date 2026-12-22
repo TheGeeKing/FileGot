@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TheGeeKing/FileGot/internal/media"
+	"github.com/TheGeeKing/FileGot/internal/tv"
 )
 
 const defaultBaseURL = "https://api.themoviedb.org/3"
@@ -25,10 +28,13 @@ type Client struct {
 	requests   sync.Map
 }
 
-type Genre struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
-}
+// The series types are shared with the other TV providers.
+type (
+	Genre   = tv.Genre
+	Show    = tv.Show
+	Season  = tv.Season
+	Episode = tv.Episode
+)
 
 type Movie struct {
 	ID            int     `json:"id"`
@@ -38,17 +44,6 @@ type Movie struct {
 	PosterPath    string  `json:"poster_path"`
 	Overview      string  `json:"overview"`
 	Genres        []Genre `json:"genres"`
-}
-
-type Show struct {
-	ID               int     `json:"id"`
-	Name             string  `json:"name"`
-	OriginalName     string  `json:"original_name"`
-	FirstAirDate     string  `json:"first_air_date"`
-	PosterPath       string  `json:"poster_path"`
-	Overview         string  `json:"overview"`
-	OriginalLanguage string  `json:"original_language"`
-	Genres           []Genre `json:"genres"`
 }
 
 type CastMember struct {
@@ -65,24 +60,6 @@ type CrewMember struct {
 type Credits struct {
 	Cast []CastMember `json:"cast"`
 	Crew []CrewMember `json:"crew"`
-}
-
-type Season struct {
-	ID           int    `json:"id"`
-	Name         string `json:"name"`
-	SeasonNumber int    `json:"season_number"`
-	EpisodeCount int    `json:"episode_count"`
-}
-
-type Episode struct {
-	ID            int    `json:"id"`
-	Name          string `json:"name"`
-	OriginalName  string `json:"original_name"`
-	SeasonNumber  int    `json:"season_number"`
-	EpisodeNumber int    `json:"episode_number"`
-	ShowEpisode   int    `json:"-"`
-	AirDate       string `json:"air_date"`
-	Overview      string `json:"overview"`
 }
 
 type ReleaseDate struct {
@@ -390,4 +367,9 @@ func wait(ctx context.Context, delay time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// Provider identifies the IDs this client returns.
+func (client *Client) Provider() media.Provider {
+	return media.ProviderTMDB
 }
