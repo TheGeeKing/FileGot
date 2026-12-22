@@ -1675,7 +1675,7 @@ func (application *Application) reviewSelected() {
 			episodeEntry.SetPlaceHolder(fmt.Sprintf("E%02d", file.Parsed.ShowEpisode))
 		} else if file.Parsed.Kind == media.Episode || file.Parsed.Episode > 0 {
 			seasonEntry.SetText(strconv.Itoa(file.Parsed.Season))
-			episodeEntry.SetText(optionalNumber(file.Parsed.Episode))
+			episodeEntry.SetText(episodeNumbers(file.Parsed))
 		}
 		kindSelect := widget.NewSelect([]string{"Movie", "TV series"}, func(kind string) {
 			for _, entry := range []*widget.Entry{seasonEntry, episodeEntry} {
@@ -2734,14 +2734,27 @@ func withEpisodeNumbers(original media.Parsed, season, episode string) (media.Pa
 	if parsed.Season, err = parseRequiredNumber("season", season); err != nil {
 		return parsed, err
 	}
+	parsed.ShowEpisode = 0
+	if len(original.Episodes) > 0 && strings.TrimSpace(episode) == episodeNumbers(original) {
+		return parsed, nil
+	}
 	if parsed.Episode, err = parseRequiredNumber("episode", episode); err != nil || parsed.Episode == 0 {
 		return parsed, fmt.Errorf("episode must be a positive number")
 	}
-	parsed.ShowEpisode = 0
-	if parsed.Episode != original.Episode {
-		parsed.Episodes, parsed.MultiEpisode = nil, false
-	}
+	parsed.Episodes, parsed.MultiEpisode = nil, false
 	return parsed, nil
+}
+
+// episodeNumbers formats the episodes of a file, such as "3" or "1+2".
+func episodeNumbers(parsed media.Parsed) string {
+	if len(parsed.Episodes) == 0 {
+		return optionalNumber(parsed.Episode)
+	}
+	numbers := make([]string, len(parsed.Episodes))
+	for index, number := range parsed.Episodes {
+		numbers[index] = strconv.Itoa(number)
+	}
+	return strings.Join(numbers, "+")
 }
 
 func reviewCandidates(candidates []media.Candidate) []media.Candidate {

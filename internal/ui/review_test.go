@@ -258,3 +258,28 @@ func TestReviewPrefillsNumbersOfPairedMovieFile(t *testing.T) {
 		t.Fatalf("season %q, episode %q, want 2 and 3", season, episode)
 	}
 }
+
+func TestReviewShowsAndReducesSeveralEpisodes(t *testing.T) {
+	for _, tt := range []struct{ episode, title string }{
+		{"1+2", "One + Two"},
+		{"1", "One"},
+	} {
+		application, _ := openManualReview(t, media.File{
+			Path: "Show.mkv", Status: media.Unmatched,
+			Parsed: media.Parsed{
+				Kind: media.Episode, Query: "Show", Season: 2, Episode: 1, Episodes: []int{1, 2}, MultiEpisode: true,
+			},
+		})
+		entry := reviewEntry(t, application, "Episode")
+		if entry.Text != "1+2" {
+			t.Errorf("episode = %q, want 1+2", entry.Text)
+		}
+		entry.SetText(tt.episode)
+
+		file := searchAndSelect(t, application)
+
+		if file.Status != media.Ready || file.Candidate.EpisodeTitle != tt.title {
+			t.Errorf("episode %s = %s, message %q, title %q", tt.episode, file.Status, file.Message, file.Candidate.EpisodeTitle)
+		}
+	}
+}
