@@ -562,6 +562,15 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 	candidate.Episodes = file.Parsed.Episodes
 
 	if candidate.Kind == media.Episode {
+		// The show is known but not the episode. Candidates stay empty so that
+		// Review asks for the numbers.
+		if file.Parsed.UnnumberedSpecial() {
+			file.Candidate = media.Candidate{}
+			file.Proposed = ""
+			file.Status = media.Review
+			file.Message = "special without an episode number: enter it in Review"
+			return file
+		}
 		if file.Parsed.ShowEpisode > 0 {
 			season, episodeNumber, err := matcher.canonicalEpisode(ctx, candidate.ID, file.Parsed.ShowEpisode, options.Language)
 			if err != nil {
