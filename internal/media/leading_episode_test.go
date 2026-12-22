@@ -38,7 +38,7 @@ func TestParseLeadingEpisodeNumber(t *testing.T) {
 
 func TestParseLeadingNumberMovie(t *testing.T) {
 	tests := []struct {
-		name string
+		name string // below a Movies folder
 		want Parsed
 	}{
 		{"1920x1080.mkv", Parsed{Kind: Movie, Query: "1920x1080"}},
@@ -46,6 +46,12 @@ func TestParseLeadingNumberMovie(t *testing.T) {
 		{"E.T. (1982).mkv", Parsed{Kind: Movie, Query: "E T", Year: 1982}},
 		{"E20 II (2021).mkv", Parsed{Kind: Movie, Query: "E20 II", Year: 2021}},
 		{"10x10.2018.1080p.mkv", Parsed{Kind: Movie, Query: "10x10", Year: 2018}},
+		{"10x10 {tmdb-5}.mkv", Parsed{Kind: Movie, Query: "10x10"}},
+		{filepath.Join("10x10 (2018)", "10x10.mkv"), Parsed{Kind: Movie, Query: "10x10"}},
+		{filepath.Join("10x10 (2018)", "10x10.1080p.mkv"), Parsed{Kind: Movie, Query: "10x10"}},
+		{filepath.Join("10x10 (2018) {imdb-tt123}", "10x10.mkv"), Parsed{Kind: Movie, Query: "10x10"}},
+		{filepath.Join("E20 II (2021)", "E20 II.mkv"), Parsed{Kind: Movie, Query: "E20 II"}},
+		{filepath.Join("3x3 Eyes", "3x3 Eyes - 05.mkv"), Parsed{Kind: Movie, Query: "3x3 Eyes 05"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

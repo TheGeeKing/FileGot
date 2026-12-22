@@ -16,7 +16,7 @@ var (
 	xEpisodePattern      = regexp.MustCompile(`(?i)^(.*?)[\s._-]+(\d{1,2})x(\d{1,3})(?:\b|[\s._-])`)
 	showEpisodePattern   = regexp.MustCompile(`(?i)^(.*?)[\s._-]+e(\d{1,4})(?:$|[\s._-])`)
 	bareEpisodePattern   = regexp.MustCompile(`^0*([1-9]\d{0,2})$`)
-	leadingMarkerPattern = regexp.MustCompile(`(?i)^(?:(\d{1,2})x(\d{1,3})|e0*([1-9]\d{0,3}))(?:\b|[\s._-])([\s._]*-)?`)
+	leadingMarkerPattern = regexp.MustCompile(`(?i)^((\d{1,2})x(\d{1,3})|e0*([1-9]\d{0,3}))(?:\b|[\s._-])([\s._]*-)?`)
 	yearPattern          = regexp.MustCompile(`(?:^|[\s._([{-])((?:19|20)\d{2})(?:$|[\s._)\]}-])`)
 	seasonFolderPattern  = regexp.MustCompile(`(?i)^(?:s(?:eason)?|saison)\s*(\d+)$`)
 	bracketPattern       = regexp.MustCompile(`[\[\{][^\]\}]*[\]\}]`)
@@ -90,12 +90,15 @@ func Parse(path string) Parsed {
 	}
 
 	if match := leadingMarkerPattern.FindStringSubmatch(base); match != nil {
-		// A year without a dash after the number is a movie, as in 10x10 (2018).
+		// A year or an ID without a dash after the number is a movie, as in
+		// 10x10 (2018). So is a number that starts the title of the folder.
 		_, year := titleAndYear(base)
-		if hints := ParentHints(path); len(hints) > 0 && (year == 0 || match[4] != "") {
+		_, identified := identifierIn(base)
+		titled := (year > 0 || identified) && match[5] == ""
+		if hints := ParentHints(path); len(hints) > 0 && !titled && !startsWithWord(hints[0].Query, match[1]) {
 			parsed := Parsed{
 				Kind: Episode, Query: hints[0].Query, Year: hints[0].Year,
-				Season: atoi(match[1]), Episode: atoi(match[2]), ShowEpisode: atoi(match[3]),
+				Season: atoi(match[2]), Episode: atoi(match[3]), ShowEpisode: atoi(match[4]),
 			}
 			if season, ok := parentSeason(path); ok && parsed.ShowEpisode > 0 {
 				parsed.Season, parsed.Episode, parsed.ShowEpisode = season, parsed.ShowEpisode, 0
@@ -170,6 +173,11 @@ func ParentHints(path string) []Parsed {
 		parent = filepath.Dir(parent)
 	}
 	return hints
+}
+
+func startsWithWord(title, word string) bool {
+	first, _, _ := strings.Cut(title, " ")
+	return strings.EqualFold(first, word)
 }
 
 // parentSeason is the season of a file directly inside a season folder.
