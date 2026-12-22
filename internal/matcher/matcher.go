@@ -293,10 +293,15 @@ func (matcher *Matcher) ResolveGroup(
 
 // EpisodeGroupIndices returns the files that choosing candidate for selected
 // also applies to: those with the same title, and those whose own title or
-// folder names the candidate.
+// folder names the candidate. A file whose path has an ID follows that ID,
+// unless selected has the same one.
 func EpisodeGroupIndices(files []media.File, selected int, candidate media.Candidate) []int {
 	members, _ := splitByCandidate(files, relatedEpisodeIndices(files, selected), selected, candidate)
-	return members
+	selectedID, _ := media.IDHint(files[selected].Path)
+	return slices.DeleteFunc(members, func(index int) bool {
+		identifier, hinted := media.IDHint(files[index].Path)
+		return hinted && identifier != selectedID
+	})
 }
 
 // splitByTitle separates the files with the same title as the first one.

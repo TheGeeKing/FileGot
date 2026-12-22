@@ -184,6 +184,13 @@ func mediaFiles(paths ...string) []media.File {
 	return files
 }
 
+// review chooses the series id for the file at index, as the Review dialog does.
+func review(engine *Matcher, files []media.File, index, id int) []media.File {
+	candidate := media.Candidate{ID: id, Kind: media.Episode, Title: "Ghosts"}
+	return engine.ResolveGroup(context.Background(), files,
+		EpisodeGroupIndices(files, index, candidate), candidate, settings.Defaults())
+}
+
 func checkSeries(t *testing.T, step string, files []media.File, ids ...int) {
 	t.Helper()
 	for index, id := range ids {
@@ -205,4 +212,33 @@ func TestMatchFollowsTheOwnIDOfARelatedEpisode(t *testing.T) {
 		}
 		checkSeries(t, "match", files[1:], 5)
 	}
+}
+
+func TestReviewLeavesRelatedFilesWithTheirOwnID(t *testing.T) {
+	ctx, options := context.Background(), settings.Defaults()
+	engine := newGhostsMatcher(t, new(atomic.Bool))
+	files := engine.Match(ctx, mediaFiles(
+		filepath.Join("a", "Ghosts.S01E01.mkv"), filepath.Join("b {tmdb-5}", "Ghosts.S01E02.mkv"),
+	), options)
+
+	files = review(engine, files, 0, 9)
+	checkSeries(t, "review", files, 9, 5)
+	files = engine.Match(ctx, files, options)
+	checkSeries(t, "rematch", files, 9, 5)
+	files = review(engine, files, 1, 8)
+	if files[1].Candidate.ID != 8 {
+		t.Errorf("reviewed file with an ID has series %d, want 8", files[1].Candidate.ID)
+	}
+}
+
+func TestReviewReplacesASharedWrongID(t *testing.T) {
+	ctx, options := context.Background(), settings.Defaults()
+	engine := newGhostsMatcher(t, new(atomic.Bool))
+	folder := "Ghosts {tmdb-5}"
+	files := engine.Match(ctx, mediaFiles(
+		filepath.Join(folder, "Ghosts.S01E01.mkv"), filepath.Join(folder, "Ghosts.S01E02.mkv"),
+	), options)
+
+	files = engine.Match(ctx, review(engine, files, 0, 9), options)
+	checkSeries(t, "rematch", files, 9, 9)
 }
