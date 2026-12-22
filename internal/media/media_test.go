@@ -369,6 +369,90 @@ func TestFormatAdvancedInterpolationMethods(t *testing.T) {
 	}
 }
 
+func TestFormatAdvancedBracedInterpolation(t *testing.T) {
+	technical := ExampleTechnicalMetadata()
+	technical.Bindings["vf"] = "1080p"
+	candidate := Candidate{Kind: Movie, Title: "Film", Year: 2024}
+	for _, test := range []struct {
+		pattern, want string
+	}{
+		{`{n}{" [${vf}]"}`, "Film [1080p].mkv"},
+		{`{n}{" [$vf]"}`, "Film [1080p].mkv"},
+		{`{"${n} (${y})"}`, "Film (2024).mkv"},
+		{`{"${ n }s"}`, "Films.mkv"},
+		{`{"${vf}p${vf}"}`, "1080pp1080p.mkv"},
+		{`{"${vf.upper()}"}`, "1080P.mkv"},
+		{`{"${n.replace('F', '}').lower()}"}`, "}ilm.mkv"},
+		{`{'${n.replace("Film", "Movie")}'}`, "Movie.mkv"},
+		{`{'${n.replaceAll(/\bF/, "K")}'}`, "Kilm.mkv"},
+		{`{"${n.removeAll(/m$/)}"}`, "Fil.mkv"},
+		{`{"${dovi.default('SDR')}"}`, "Dolby Vision.mkv"},
+		{`{"${media.Format}"}`, "Matroska.mkv"},
+		{`{"${video[0].Format_Profile}"}`, "Main 10.mkv"},
+		{`{"${video[0]['Width']}"}`, "3840.mkv"},
+		{`{y != "" ? "${vf}" : ""}`, "1080p.mkv"},
+	} {
+		t.Run(test.pattern, func(t *testing.T) {
+			if err := ValidateAdvancedPattern(Movie, test.pattern); err != nil {
+				t.Fatal(err)
+			}
+			got, err := FormatAdvancedWithMetadata(test.pattern, "movie.mkv", candidate, technical)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestFormatAdvancedInterpolatesEveryBindingLikeExpression(t *testing.T) {
+	technical := ExampleTechnicalMetadata()
+	for _, kind := range []Kind{Movie, Episode} {
+		expressions := []string{"video[0]"}
+		for _, binding := range fileBotBindings[kind] {
+			expressions = append(expressions, binding.Name)
+		}
+		for _, expression := range expressions {
+			t.Run(string(kind)+"/"+expression, func(t *testing.T) {
+				want, err := FormatAdvancedWithMetadata("{"+expression+"}", "file.mkv", exampleCandidate(kind), technical)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := FormatAdvancedWithMetadata(`{"${`+expression+`}"}`, "file.mkv", exampleCandidate(kind), technical)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != want {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestValidateAdvancedRejectsUnsupportedBracedInterpolation(t *testing.T) {
+	for _, test := range []struct {
+		pattern, want string
+	}{
+		{`{"${}"}`, "empty interpolation"},
+		{`{"${vf"}`, "unclosed interpolation"},
+		{`{"${unknown}"}`, "binding unknown is not available"},
+		{`{"${n.unknown()}"}`, "method unknown is not allowed"},
+		{`{"${y ? 'a' : 'b'}"}`, "conditionals are not supported inside ${...}"},
+		{`{"${'text'}"}`, "unsupported expression"},
+		{`{"${n.removeAll(/\bF/)}"}`, `write \\b`},
+	} {
+		t.Run(test.pattern, func(t *testing.T) {
+			err := ValidateAdvancedPattern(Movie, test.pattern)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestAdvancedTemplateHelpers(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -825,7 +909,10 @@ func TestTechnicalMetadataDetectionIgnoresLiterals(t *testing.T) {
 			t.Errorf("ordinary pattern %q requires MediaInfo", pattern)
 		}
 	}
-	for _, pattern := range []string{`{vf}`, `{" [$hdr]"}`, `{video[0]["Format Profile"]}`} {
+	for _, pattern := range []string{
+		`{vf}`, `{" [$hdr]"}`, `{video[0]["Format Profile"]}`,
+		`{"${vf}"}`, `{"${ vf }"}`, `{"${vf.lower()}"}`, `{"${video[0].Format}"}`,
+	} {
 		if !AdvancedTemplateUsesTechnicalMetadata(pattern) {
 			t.Errorf("technical pattern %q does not require MediaInfo", pattern)
 		}
