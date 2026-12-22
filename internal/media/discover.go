@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -20,6 +21,11 @@ type DiscoverOptions struct {
 }
 
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
+	return DiscoverContext(context.Background(), paths, options)
+}
+
+// DiscoverContext is Discover, but fails once ctx is done.
+func DiscoverContext(ctx context.Context, paths []string, options DiscoverOptions) ([]File, error) {
 	seen := make(map[string]struct{})
 	var files []File
 
@@ -52,6 +58,9 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	}
 
 	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		info, err := os.Stat(path)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -65,6 +74,9 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 
 		root := filepath.Clean(path)
 		err = filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if walkErr != nil {
 				return walkErr
 			}
