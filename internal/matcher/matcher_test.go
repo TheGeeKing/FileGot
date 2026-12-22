@@ -709,3 +709,44 @@ func TestMatchDoesNotLetAFolderOverrideTheFilenameTitle(t *testing.T) {
 		})
 	}
 }
+
+// showSearchEngine answers TV searches from results by query. Every show has an
+// episode 1 called Pilot in seasons 0 and 1.
+func showSearchEngine(t *testing.T, results map[string]string) *Matcher {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/search/tv" {
+			_, _ = writer.Write([]byte(`{"results":[` + results[request.URL.Query().Get("query")] + `]}`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{"seasons":[{"season_number":1,"episode_count":1}],"episodes":[{"name":"Pilot","episode_number":1}]}`))
+	}))
+	t.Cleanup(server.Close)
+	return New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+}
+
+func parsedFile(elements ...string) media.File {
+	path := filepath.Join(elements...)
+	return media.File{Path: path, Parsed: media.Parse(path)}
+}
+
+func TestMatchIgnoresASubfolderNameWhenTheFilenameHasNoTitle(t *testing.T) {
+	engine := showSearchEngine(t, map[string]string{
+		"Breaking Bad": `{"id":1,"name":"Breaking Bad"}`,
+		"Specials":     `{"id":2,"name":"The Specials"}`,
+		"Disc 1":       `{"id":3,"name":"Disc"}`,
+		"Staffel 1":    `{"id":4,"name":"Die Staffel"}`,
+	})
+	for _, file := range []media.File{
+		parsedFile("Breaking Bad", "Specials", "S00E01.mkv"),
+		parsedFile("Breaking Bad", "Disc 1", "S01E01.mkv"),
+		parsedFile("Breaking Bad", "Staffel 1", "S01E01.mkv"),
+		parsedFile("Breaking Bad", "Disc 1", "1.mkv"),
+	} {
+		got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
+		if got.Status != media.Ready || got.Candidate.ID != 1 {
+			t.Errorf("%s = %s %q (%s), want Breaking Bad", got.Path, got.Status, got.Proposed, got.Message)
+		}
+	}
+}

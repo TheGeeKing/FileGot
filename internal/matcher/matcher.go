@@ -391,6 +391,13 @@ func seasonFolderHints(path string) []media.Parsed {
 	return media.ParentHints(path)
 }
 
+// hasFilenameTitle reports whether the filename itself holds a title. Without
+// one, the parsed title comes from a folder.
+func hasFilenameTitle(file media.File) bool {
+	parsed := media.Parse(filepath.Base(file.Path))
+	return parsed.Kind == media.Episode && normalize(parsed.Query) != ""
+}
+
 // filenameDisagrees reports whether the filename's own title points to a show
 // other than selected, which was found from the title of a folder.
 func (matcher *Matcher) filenameDisagrees(
@@ -403,7 +410,7 @@ func (matcher *Matcher) filenameDisagrees(
 ) bool {
 	own := file.Parsed
 	sameTitle := normalize(own.Query) == normalize(folder.Query) && (own.Year == 0 || own.Year == folder.Year)
-	if normalize(own.Query) == "" || sameTitle || len(seasonFolderHints(file.Path)) > 0 {
+	if !hasFilenameTitle(file) || sameTitle || len(seasonFolderHints(file.Path)) > 0 {
 		return false
 	}
 	var found []media.Candidate
