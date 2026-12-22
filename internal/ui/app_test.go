@@ -674,7 +674,7 @@ func TestNumberInTitleDoesNotOverrideEpisodeIdentifier(t *testing.T) {
 func TestEpisodeIdentifierPairingPrecedesConflictingExactTitle(t *testing.T) {
 	application := newTestApplication(t)
 	application.files = []media.File{{
-		Path:   `C:\media\Show.S01E01.Second.mkv`,
+		Path:   filepath.Join("media", "Show.S01E01.Second.mkv"),
 		Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 1},
 	}}
 
@@ -722,8 +722,8 @@ func TestAutomaticPairingHandlesMultipleFilesAddedAfterImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	application.files = append(application.files,
-		media.File{Path: `C:\media\Show.S01E01.mkv`, Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 1}},
-		media.File{Path: `C:\media\Show.S01E02.mkv`, Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 2}},
+		media.File{Path: filepath.Join("media", "Show.S01E01.mkv"), Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 1}},
+		media.File{Path: filepath.Join("media", "Show.S01E02.mkv"), Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 2}},
 	)
 
 	application.reconcileExpectedEpisodes()

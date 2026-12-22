@@ -9,7 +9,7 @@ An episode imported from a metadata provider with a proposed name but not yet as
 _Avoid_: Placeholder file, imported file
 
 **Episode pairing**:
-The association of a local video file with one expected episode, made automatically from a unique season-and-episode identifier or selected manually.
+The association of a local video file with one expected episode, made automatically from a unique season-and-episode identifier or selected manually. Automatic pairing ignores a file known to belong to another show, by its match or its own title.
 _Avoid_: Metadata match
 
 **Exact-title episode pairing**:
