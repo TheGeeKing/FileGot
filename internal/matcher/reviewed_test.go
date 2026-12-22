@@ -267,3 +267,17 @@ func TestFailedReviewKeepsTheChosenSeries(t *testing.T) {
 		t.Errorf("missing episode = %s, want error", files[2].Status)
 	}
 }
+
+func TestReviewLeavesOtherReviewedChoices(t *testing.T) {
+	ctx, options := context.Background(), settings.Defaults()
+	engine := newGhostsMatcher(t, new(atomic.Bool))
+	files := engine.Match(ctx, mediaFiles("Ghosts.S01E01.mkv", "Ghosts.S01E02.mkv"), options)
+	files = review(engine, files, 0, 9)
+	files = append(files, mediaFiles(filepath.Join("new", "Ghosts.S01E01.mkv"))...)
+
+	files = review(engine, files, 2, 8)
+	checkSeries(t, "review of a later file", files, 9, 9, 8)
+
+	files = review(engine, files, 0, 5)
+	checkSeries(t, "another review of the first files", files, 5, 5, 8)
+}
