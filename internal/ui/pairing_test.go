@@ -30,6 +30,7 @@ func TestImportEpisodesKeepsFilesOfAnotherShow(t *testing.T) {
 		"movie with the show ID":  matched(localFile("media", "Pilot.mkv"), 42, media.Movie),
 		"title and identifier":    localFile("media", "Breaking.Bad.S01E01.mkv"),
 		"spin-off title":          localFile("media", "The.Office.Superfan.S01E01.mkv"),
+		"title and season label":  localFile("media", "Breaking.Bad.Season.1.S01E01.mkv"),
 		"title and show-wide":     localFile("media", "Breaking.Bad.E3.mkv"),
 		"title and episode title": localFile("media", "Breaking.Bad.S05E09.Pilot.mkv"),
 	} {
@@ -74,6 +75,9 @@ func TestImportEpisodesPairsFilesOfTheSameShow(t *testing.T) {
 		"release folder":            {file: localFile("The.Office.S01.REPACK.1080p", "to.s01e01.mkv"), show: office},
 		"complete series folder":    {file: localFile("The Office The Complete Series", "to.S01E01.mkv"), show: office},
 		"quality folder":            {file: localFile("The Office", "Season 1", "1080p", "to.S01E01.mkv"), show: office},
+		"season in title":           {file: localFile("media", "The Office - Season 1 - S01E01.mkv"), show: office},
+		"dotted season in title":    {file: localFile("media", "The.Office.US.Season.1.S01E01.mkv"), show: office},
+		"season label":              {file: localFile("media", "Season 1 - S01E01.mkv"), show: office},
 		"apostrophe":                {file: localFile("media", "Greys.Anatomy.S01E01.mkv"), show: named("Grey's Anatomy")},
 		"ampersand":                 {file: localFile("media", "Law.and.Order.S01E01.mkv"), show: named("Law & Order")},
 		"accent":                    {file: localFile("media", "Pokemon.S01E01.mkv"), show: named("Pokémon")},

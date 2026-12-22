@@ -13,7 +13,7 @@ import (
 )
 
 var countrySuffixPattern = regexp.MustCompile(`(?i)[\s(]+(?:us|uk|au|nz)\)?$`)
-var seasonSuffixPattern = regexp.MustCompile(`(?i)\s(?:s|season|saison)\s*\d+(?:\s.*)?$`)
+var seasonSuffixPattern = regexp.MustCompile(`(?i)(?:^|\s)(?:s|season|saison)\s*\d+(?:\s.*)?$`)
 var completeSuffixPattern = regexp.MustCompile(`(?i)(?:\sthe)?\scomplete(?:\s(?:series|collection))?$`)
 
 type showRelation int
@@ -79,8 +79,7 @@ func competesForExpected(other, local, expected media.File) bool {
 func showFolderKey(path string) string {
 	for parent := filepath.Dir(path); parent != path; path, parent = parent, filepath.Dir(parent) {
 		for _, hint := range media.ParentHints(path) {
-			title := seasonSuffixPattern.ReplaceAllString(hint.Query, "")
-			if key := showTitleKey(completeSuffixPattern.ReplaceAllString(title, "")); key != "" {
+			if key := showTitleKey(completeSuffixPattern.ReplaceAllString(hint.Query, "")); key != "" {
 				return key
 			}
 		}
@@ -93,6 +92,7 @@ func showFolderKey(path string) string {
 func showTitleKey(title string) string {
 	title = strings.NewReplacer("/", " ", `\`, " ", "&", " and ").Replace(title)
 	title = media.Parse(title + " S01E01.mkv").Query
+	title = seasonSuffixPattern.ReplaceAllString(title, "")
 	title = countrySuffixPattern.ReplaceAllString(title, "")
 	return strings.Map(func(character rune) rune {
 		if !isTitleWordRune(character) {
