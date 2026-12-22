@@ -129,3 +129,18 @@ func TestTokenIsOnlyRequiredForTMDBSeries(t *testing.T) {
 		t.Errorf("TVmaze needs a TMDB token: %v", err)
 	}
 }
+
+func TestIDSafePresetWorksWithEveryProvider(t *testing.T) {
+	value := Defaults()
+	value.MoviePattern, value.EpisodePattern = Preset(PresetIDSafe)
+	candidate := media.Candidate{ID: 180, Kind: media.Episode, Title: "Firefly", Season: 1, Episode: 2, EpisodeTitle: "Bushwhacked"}
+	for provider, want := range map[media.Provider]string{
+		media.ProviderTMDB:   "Firefly - S01E02 - Bushwhacked [tmdb-180].mkv",
+		media.ProviderTVmaze: "Firefly - S01E02 - Bushwhacked [tvmaze-180].mkv",
+	} {
+		candidate.Provider = provider
+		if got, err := value.FormatName("a.mkv", candidate); err != nil || got != want {
+			t.Errorf("%s name = %q, %v; want %q", provider.Label(), got, err, want)
+		}
+	}
+}

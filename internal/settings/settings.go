@@ -92,7 +92,7 @@ func Preset(name string) (movie, episode string) {
 	case PresetCompact:
 		return "{title}.{year}", "{series}.S{season}E{episode}.{episode_title}"
 	case PresetIDSafe:
-		return "{title} ({year}) [tmdb-{tmdb_id}]", "{series} - S{season}E{episode} - {episode_title} [tmdb-{tmdb_id}]"
+		return "{title} ({year}) [tmdb-{tmdb_id}]", "{series} - S{season}E{episode} - {episode_title} [{provider}-{provider_id}]"
 	default:
 		return "{title} ({year})", "{series} - S{season}E{episode} - {episode_title}"
 	}

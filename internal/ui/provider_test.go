@@ -238,7 +238,7 @@ func TestPairingComparesTitlesAcrossProviders(t *testing.T) {
 func TestImportRefusesATMDBPatternForTVmaze(t *testing.T) {
 	application := newTVmazeApplication(t)
 	options := application.settings.Load()
-	_, options.EpisodePattern = settings.Preset(settings.PresetIDSafe)
+	options.EpisodePattern = "{series} {episode} [tmdb-{tmdb_id}]"
 	if err := application.settings.Save(options); err != nil {
 		t.Fatal(err)
 	}
