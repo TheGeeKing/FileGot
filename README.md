@@ -91,6 +91,53 @@ Movies/Movie Title (Year)/Movie Title (Year).ext
 TV/Series Title (Year)/Season 01/Series Title - S01E02 - Episode Title.ext
 ```
 
+### Media center layouts
+
+In **Advanced** naming mode, `{plex}`, `{kodi}`, `{emby}` and `{jellyfin}` name
+files the way these media servers expect. Add `.id` (`{plex.id}`) to include the
+provider ID. The servers are naming targets only: FileGot is not affiliated with
+them and does not contact them.
+
+Movies, below the movie library:
+
+| Template | Organize destination |
+| --- | --- |
+| `{plex}` `{kodi}` `{emby}` `{jellyfin}` | `Dune (2021)/Dune (2021).ext` |
+| `{plex.id}` | `Dune (2021) {tmdb-438631}/Dune (2021) {tmdb-438631}.ext` |
+| `{kodi.id}` | `Dune (2021) {tmdb=438631}/Dune (2021) {tmdb=438631}.ext` |
+| `{emby.id}` | `Dune (2021) [tmdbid=438631]/Dune (2021) [tmdbid=438631].ext` |
+| `{jellyfin.id}` | `Dune (2021) [tmdbid-438631]/Dune (2021) [tmdbid-438631].ext` |
+
+TV, below the TV library. Every file is named
+`Series (2020) - S01E02 - Episode Title.ext`; the ID is only on the series folder:
+
+| Template | Organize folders |
+| --- | --- |
+| `{plex}` `{kodi}` `{emby}` `{jellyfin}` | `Series (2020)/Season 01/` |
+| `{plex.id}` | `Series (2020) {tmdb-123}/Season 01/` |
+| `{kodi.id}` | `Series (2020) {tmdb=123}/Season 01/` |
+| `{emby.id}` | `Series (2020) [tmdbid=123]/Season 01/` |
+| `{jellyfin.id}` | `Series (2020) [tmdbid-123]/Season 01/` |
+
+- **Rename** only uses the filename and never creates folders.
+- The configured library folder takes the place of FileBot's `Movies` or
+  `TV Shows` root folder.
+- An unknown year or episode title is left out. A missing season number, episode
+  number or ID is an error. Specials go in `Season 00`.
+- A file with episodes 1 to 3 is named `S01E01-E03`, or `S01E01E02E03` with
+  `{kodi}`, since Kodi only reads ranges from version 22 on.
+- Kodi may ignore the ID, depending on its version and scraper, above all for TV.
+- Text, bindings and methods around a helper only change the filename:
+  `{plex}{" - $vf"}` gives `Dune (2021)/Dune (2021) - 1080p.ext`. Inside quotes,
+  write `${plex.id}`. The helper chooses the folders even in an unused branch of
+  a condition, so a template can only use one.
+
+The layouts follow the naming guides of
+[Plex](https://support.plex.tv/articles/naming-and-organizing-your-movie-media-files/),
+[Kodi](https://kodi.wiki/view/Naming_video_files),
+[Emby](https://emby.media/support/articles/Movie-Naming.html) and
+[Jellyfin](https://jellyfin.org/docs/general/server/media/movies/).
+
 ## Safety
 
 FileGot validates the complete batch before renaming. It never overwrites an

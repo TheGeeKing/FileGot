@@ -26,11 +26,12 @@ not use a parent or sub-issue hierarchy.
 | [#12](https://github.com/TheGeeKing/FileGot/issues/12) | Advanced templates | Add safe conditional filename templates | — | Ready |
 | [#13](https://github.com/TheGeeKing/FileGot/issues/13) | Visual naming editor | Compose advanced templates with Scratch-like blocks | #12 | Blocked |
 | [#14](https://github.com/TheGeeKing/FileGot/issues/14) | Expected TV episodes | Import episode names and pair them with local video files | — | Ready |
+| [#27](https://github.com/TheGeeKing/FileGot/issues/27) | Media center layouts | Name and organize files for Plex, Kodi, Emby, and Jellyfin | #2 | Ready |
 
 ## Dependency order
 
 - Start independently with #1, #2, #8, #9, #12, or #14.
-- After #2, work on #3, #4, or #7.
+- After #2, work on #3, #4, #7, or #27.
 - After #4, work on #5; #6 remains on standby until explicitly activated.
 - After #9, work on #10 or #11.
 - After #12, work on #13.
@@ -61,6 +62,9 @@ the selected next issue into the ready queue.
   fall back across metadata sources.
 - Existing simple naming patterns remain the default. Advanced templates are
   constrained `text/template` expressions with no I/O or arbitrary code.
+- Media center helpers have fixed layouts. They choose folders for Organize
+  only; everything around a helper changes the filename alone. ID tags name the
+  provider of the ID, and subtitle-language suffixes wait for #3.
 - The visual naming editor compiles into the advanced template engine rather
   than creating another formatting implementation.
 
