@@ -35,9 +35,14 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 	var tvGroups [][]int
 	var movieIndices []int
 	var hintedIndices []int
+	var reviewedIndices []int
 	grouped := make(map[int]bool)
 	for index := range files {
 		if files[index].Imported || files[index].Status == media.Unsupported {
+			continue
+		}
+		if files[index].Reviewed {
+			reviewedIndices = append(reviewedIndices, index)
 			continue
 		}
 		if _, ok := media.IDHint(files[index].Path); ok {
@@ -101,6 +106,9 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 					var members []int
 					members, others = splitByCandidate(files, indices, titled[0], selected)
 					for _, index := range members {
+						if files[index].Reviewed {
+							continue
+						}
 						files[index].Parsed.Query = matchedParsed.Query
 						files[index].Parsed.Year = matchedParsed.Year
 						withLimit(ctx, semaphore, func() {
@@ -109,6 +117,9 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 					}
 				} else {
 					for _, index := range titled {
+						if files[index].Reviewed {
+							continue
+						}
 						files[index].Candidates = candidates
 						if len(candidates) > 0 {
 							files[index].Status = media.Review
@@ -127,7 +138,35 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 	}
 
 	wait.Wait()
+
+	// Groups read their reviewed members, so these change only once groups are done.
+	for _, index := range reviewedIndices {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			withLimit(ctx, semaphore, func() {
+				files[index] = matcher.refreshReviewed(ctx, files[index], options)
+			})
+		}(index)
+	}
+	wait.Wait()
 	return files
+}
+
+// refreshReviewed applies the current settings, such as the language, to the
+// match chosen in Review. A failure leaves the file as it was.
+func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, options settings.Settings) media.File {
+	parsed := file.Parsed
+	parsed.Kind = file.Candidate.Kind
+	candidate, err := matcher.Lookup(ctx, parsed, file.Candidate.ID, options)
+	if err != nil {
+		return file
+	}
+	refreshed := matcher.Resolve(ctx, file, candidate, options)
+	if refreshed.Status != media.Ready {
+		return file
+	}
+	return refreshed
 }
 
 func (matcher *Matcher) Search(ctx context.Context, parsed media.Parsed, options settings.Settings) ([]media.Candidate, error) {
@@ -228,6 +267,7 @@ func showCandidate(result tmdb.Show, parsed media.Parsed, options settings.Setti
 	}
 }
 
+// ResolveGroup applies a candidate chosen in Review to the files at indices.
 func (matcher *Matcher) ResolveGroup(
 	ctx context.Context,
 	input []media.File,
@@ -241,6 +281,7 @@ func (matcher *Matcher) ResolveGroup(
 			return input
 		}
 		files[index] = matcher.Resolve(ctx, files[index], candidate, options)
+		files[index].Reviewed = files[index].Status == media.Ready
 	}
 	if ctx.Err() != nil {
 		return input

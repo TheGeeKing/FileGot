@@ -65,6 +65,7 @@ type Candidate struct {
 type File struct {
 	Path            string
 	Imported        bool
+	Reviewed        bool // Candidate was chosen in Review; Match must keep it
 	Parsed          Parsed
 	Candidate       Candidate
 	Candidates      []Candidate

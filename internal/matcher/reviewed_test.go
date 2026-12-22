@@ -1,0 +1,150 @@
+package matcher
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+
+	"github.com/TheGeeKing/FileGot/internal/media"
+	"github.com/TheGeeKing/FileGot/internal/settings"
+	"github.com/TheGeeKing/FileGot/internal/tmdb"
+)
+
+func TestRematchKeepsReviewedMovie(t *testing.T) {
+	var down atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		title := "Crash"
+		if request.URL.Query().Get("language") == "fr-FR" {
+			title = "Collision"
+		}
+		switch {
+		case down.Load():
+			http.NotFound(writer, request)
+		case request.URL.Path == "/search/movie":
+			_, _ = fmt.Fprintf(writer, `{"results":[
+				{"id":1,"title":%[1]q,"original_title":"Crash","release_date":"1996-07-17"},
+				{"id":2,"title":%[1]q,"original_title":"Crash","release_date":"2004-09-10"}
+			]}`, title)
+		case request.URL.Path == "/movie/1":
+			_, _ = fmt.Fprintf(writer, `{"id":1,"title":%q,"original_title":"Crash","release_date":"1996-07-17"}`, title)
+		case request.URL.Path == "/movie/2":
+			_, _ = fmt.Fprintf(writer, `{"id":2,"title":%q,"original_title":"Crash","release_date":"2004-09-10"}`, title)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	options := settings.Defaults()
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	files := engine.Match(ctx, []media.File{{Path: "Crash.mkv", Parsed: media.Parse("Crash.mkv")}}, options)
+	if files[0].Status != media.Review {
+		t.Fatalf("first match = %#v, want review", files[0])
+	}
+	candidates := files[0].Candidates
+	check := func(step string, id int, proposed string) {
+		t.Helper()
+		if files[0].Status != media.Ready || files[0].Candidate.ID != id || files[0].Proposed != proposed {
+			t.Fatalf("%s: status = %s, candidate = %d, proposed = %q; want ready, %d, %q",
+				step, files[0].Status, files[0].Candidate.ID, files[0].Proposed, id, proposed)
+		}
+	}
+
+	files = engine.ResolveGroup(ctx, files, []int{0}, candidates[1], options)
+	files = engine.Match(ctx, files, options)
+	check("rematch", 2, "Crash (2004).mkv")
+
+	options.Language = "fr-FR"
+	files = engine.Match(ctx, files, options)
+	check("rematch in another language", 2, "Collision (2004).mkv")
+
+	files = engine.ResolveGroup(ctx, files, []int{0}, candidates[0], options)
+	files = engine.Match(ctx, files, options)
+	check("rematch after another review", 1, "Collision (1996).mkv")
+
+	down.Store(true)
+	options.Language = "de-DE"
+	files = engine.Match(ctx, files, options)
+	check("rematch while TMDB fails", 1, "Collision (1996).mkv")
+}
+
+func TestReviewedEpisodeIsKeptAndStillHelpsRelatedFiles(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/search/tv":
+			if request.URL.Query().Get("query") == "Folder Show" {
+				_, _ = writer.Write([]byte(`{"results":[{"id":2,"name":"Folder Show"}]}`))
+				return
+			}
+			_, _ = writer.Write([]byte(`{"results":[{"id":8,"name":"Release"},{"id":9,"name":"Release"}]}`))
+		case "/tv/9":
+			_, _ = writer.Write([]byte(`{"id":9,"name":"Release"}`))
+		case "/tv/2/season/1", "/tv/9/season/1":
+			_, _ = writer.Write([]byte(`{"episodes":[
+				{"name":"One","season_number":1,"episode_number":1},
+				{"name":"Two","season_number":1,"episode_number":2}
+			]}`))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	options := settings.Defaults()
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	first := filepath.Join("library", "Folder Show", "Season 1", "Release.S01E01.mkv")
+	files := engine.ResolveGroup(ctx, []media.File{{Path: first, Parsed: media.Parse(first)}}, []int{0},
+		media.Candidate{ID: 9, Kind: media.Episode, Title: "Release"}, options)
+	// Only the folder of the reviewed file identifies the show of this one.
+	files = append(files, media.File{Path: "Release.S01E02.mkv", Parsed: media.Parse("Release.S01E02.mkv")})
+
+	files = engine.Match(ctx, files, options)
+
+	if files[0].Status != media.Ready || files[0].Candidate.ID != 9 || files[0].Parsed.Query != "Release" {
+		t.Errorf("reviewed episode = %#v, want the chosen series", files[0])
+	}
+	if files[1].Status != media.Ready || files[1].Candidate.ID != 2 {
+		t.Errorf("related episode = %#v, want the series named by the reviewed file's folder", files[1])
+	}
+}
+
+func TestReviewedEpisodeIsKeptWhenRelatedFilesNeedReview(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/search/tv":
+			_, _ = writer.Write([]byte(`{"results":[{"id":8,"name":"Show"},{"id":9,"name":"Show"}]}`))
+		case "/tv/9":
+			_, _ = writer.Write([]byte(`{"id":9,"name":"Show"}`))
+		case "/tv/9/season/1":
+			_, _ = writer.Write([]byte(`{"episodes":[{"name":"One","season_number":1,"episode_number":1}]}`))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	options := settings.Defaults()
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	files := engine.ResolveGroup(ctx, []media.File{{Path: "Show.S01E01.mkv", Parsed: media.Parse("Show.S01E01.mkv")}}, []int{0},
+		media.Candidate{ID: 9, Kind: media.Episode, Title: "Show"}, options)
+	files = append(files, media.File{Path: "Show.S01E02.mkv", Parsed: media.Parse("Show.S01E02.mkv")})
+
+	files = engine.Match(ctx, files, options)
+
+	if files[0].Status != media.Ready || files[0].Candidate.ID != 9 {
+		t.Errorf("reviewed episode = %#v, want the chosen series", files[0])
+	}
+	if files[1].Status != media.Review || len(files[1].Candidates) != 2 {
+		t.Errorf("related episode = %#v, want review", files[1])
+	}
+}

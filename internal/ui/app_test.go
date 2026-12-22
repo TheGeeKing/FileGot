@@ -1709,6 +1709,60 @@ func TestFilesAddedDuringMatchAreKept(t *testing.T) {
 	}
 }
 
+func TestReviewedChoiceSurvivesManualAndAutomaticMatching(t *testing.T) {
+	application := newTestApplication(t)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/search/movie":
+			_, _ = writer.Write([]byte(`{"results":[
+				{"id":1,"title":"Heat","release_date":"1986-11-13"},
+				{"id":2,"title":"Heat","release_date":"1986-03-14"}
+			]}`))
+		case "/movie/2":
+			_, _ = writer.Write([]byte(`{"id":2,"title":"Heat","release_date":"1986-03-14"}`))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	application.client = tmdb.NewWithHTTPClient("token", server.URL, server.Client())
+	application.clientToken = "token"
+	directory := t.TempDir()
+	first, second := filepath.Join(directory, "Heat (1986).mkv"), filepath.Join(directory, "Second.mkv")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	application.addPaths([]string{first})
+	application.tasks.Wait()
+	if application.files[0].Status != media.Review {
+		t.Fatalf("first match = %#v, want review", application.files[0])
+	}
+	application.files = matcher.New(application.client).ResolveGroup(context.Background(), application.files, []int{0},
+		application.files[0].Candidates[1], application.settings.Load())
+
+	check := func(step string) {
+		t.Helper()
+		application.tasks.Wait()
+		for _, file := range application.files {
+			if file.Path == first && (file.Status != media.Ready || file.Candidate.ID != 2) {
+				t.Errorf("%s: status = %s, candidate = %d, want the reviewed choice", step, file.Status, file.Candidate.ID)
+			}
+		}
+	}
+	reviewed := append([]media.File(nil), application.files...)
+	application.matchOrCancel()
+	check("manual match")
+
+	application.files = reviewed
+	application.addPaths([]string{second})
+	check("automatic match")
+	if len(application.files) != 2 {
+		t.Fatalf("files = %#v, want both", application.files)
+	}
+}
+
 func TestRenameOffersPendingRecoveryFirst(t *testing.T) {
 	application := newTestApplication(t)
 	application.window.Show()
