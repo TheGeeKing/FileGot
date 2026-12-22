@@ -26,10 +26,11 @@ not use a parent or sub-issue hierarchy.
 | [#12](https://github.com/TheGeeKing/FileGot/issues/12) | Advanced templates | Add safe conditional filename templates | — | Ready |
 | [#13](https://github.com/TheGeeKing/FileGot/issues/13) | Visual naming editor | Compose advanced templates with Scratch-like blocks | #12 | Blocked |
 | [#14](https://github.com/TheGeeKing/FileGot/issues/14) | Expected TV episodes | Import episode names and pair them with local video files | — | Ready |
+| [#34](https://github.com/TheGeeKing/FileGot/issues/34) | Settings profiles | Switch, export, and import named sets of settings | — | Ready |
 
 ## Dependency order
 
-- Start independently with #1, #2, #8, #9, #12, or #14.
+- Start independently with #1, #2, #8, #9, #12, #14, or #34.
 - After #2, work on #3, #4, or #7.
 - After #4, work on #5; #6 remains on standby until explicitly activated.
 - After #9, work on #10 or #11.
@@ -59,6 +60,12 @@ the selected next issue into the ready queue.
   implementations. The movie interface is introduced by #10.
 - Providers remain explicit selections. FileGot does not silently merge or
   fall back across metadata sources.
+- The active settings profile stays in the application preferences, so every
+  front end reads the same settings. Profiles copy settings by preference key;
+  a new setting joins them without being listed.
+- Credentials are shared by all settings profiles and never exported. They are
+  recognized by the name of their key.
+- Rename history and recovery are shared by all settings profiles.
 - Existing simple naming patterns remain the default. Advanced templates are
   constrained `text/template` expressions with no I/O or arbitrary code.
 - The visual naming editor compiles into the advanced template engine rather

@@ -31,6 +31,10 @@ The folder, configured separately for movies and for TV, that holds organized me
 Moving matched files into their library root's fixed folder layout. Rename never moves a file out of its directory.
 _Avoid_: Move mode, sort
 
+**Settings profile**:
+A named copy of every setting except credentials. Exactly one is active. Credentials and rename history are shared by all of them.
+_Avoid_: Naming preset (only the naming settings), account
+
 **Technical binding**:
 A naming value derived from the structure or encoded streams of a local media file rather than from an external title provider.
 _Avoid_: Probe token
