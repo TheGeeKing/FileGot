@@ -1,0 +1,227 @@
+package tvmaze
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/TheGeeKing/FileGot/internal/tv"
+)
+
+// These bodies are shortened responses of the live API.
+const (
+	searchBody = `[
+		{"score":0.89,"show":{"id":180,"url":"https://www.tvmaze.com/shows/180/firefly","name":"Firefly",
+			"language":"English","genres":["Drama","Science-Fiction"],"premiered":"2002-09-20",
+			"image":{"medium":"https://static.tvmaze.com/m/2600.jpg","original":"https://static.tvmaze.com/o/2600.jpg"},
+			"summary":"<p>A <b>renegade</b> crew &amp; a ship.</p>"}},
+		{"score":0.68,"show":{"id":41101,"name":"Firefly Lane","language":null,"genres":[],"premiered":null,
+			"image":null,"summary":null}}]`
+	episodesBody = `[
+		{"id":2,"name":"Two","season":1,"number":2,"type":"regular","airdate":"2002-09-27","summary":"<p>Second.</p>"},
+		{"id":1,"name":"One","season":1,"number":1,"type":"regular","airdate":"2002-09-20","summary":null},
+		{"id":9,"name":"Making of","season":1,"number":null,"type":"insignificant_special","airdate":"","summary":null},
+		{"id":3,"name":"Three","season":2,"number":1,"type":"regular","airdate":"","summary":null}]`
+)
+
+func fixtureClient(t *testing.T, bodies map[string]string) (*Client, *[]*http.Request) {
+	t.Helper()
+	var requests []*http.Request
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests = append(requests, request)
+		body, found := bodies[request.URL.RequestURI()]
+		if !found {
+			writer.WriteHeader(http.StatusNotFound)
+			body = `{"name":"Not Found","message":"Unknown show","code":0,"status":404}`
+		}
+		_, _ = io.WriteString(writer, body)
+	}))
+	t.Cleanup(server.Close)
+	return NewWithHTTPClient(server.URL, server.Client()), &requests
+}
+
+func TestSearchConvertsShows(t *testing.T) {
+	client, requests := fixtureClient(t, map[string]string{"/search/shows?q=fire+fly": searchBody})
+	got, err := client.SearchTV(context.Background(), "fire fly", 2002, "fr-FR", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []tv.Show{
+		{
+			ID: 180, Name: "Firefly", OriginalName: "Firefly", FirstAirDate: "2002-09-20",
+			PosterPath: "https://static.tvmaze.com/m/2600.jpg", Overview: "A renegade crew & a ship.",
+			Genres: []tv.Genre{{Name: "Drama"}, {Name: "Science-Fiction"}},
+		},
+		{ID: 41101, Name: "Firefly Lane", OriginalName: "Firefly Lane"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("shows = %#v\nwant %#v", got, want)
+	}
+	request := (*requests)[0]
+	if agent := request.UserAgent(); agent != "FileGot" {
+		t.Errorf("User-Agent = %q, want FileGot alone", agent)
+	}
+	if request.Header.Get("Authorization") != "" {
+		t.Error("TVmaze received credentials")
+	}
+}
+
+func TestSeasonsAndEpisodesComeFromOneRequest(t *testing.T) {
+	client, requests := fixtureClient(t, map[string]string{"/shows/180/episodes": episodesBody})
+	ctx := context.Background()
+	seasons, err := client.ShowSeasons(ctx, 180, "en-US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSeasons := []tv.Season{
+		{Name: "Season 1", SeasonNumber: 1, EpisodeCount: 2},
+		{Name: "Season 2", SeasonNumber: 2, EpisodeCount: 1},
+	}
+	if !reflect.DeepEqual(seasons, wantSeasons) {
+		t.Errorf("seasons = %#v, want %#v", seasons, wantSeasons)
+	}
+	episodes, err := client.SeasonEpisodes(ctx, 180, 1, "en-US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEpisodes := []tv.Episode{
+		{ID: 1, Name: "One", SeasonNumber: 1, EpisodeNumber: 1, AirDate: "2002-09-20"},
+		{ID: 2, Name: "Two", SeasonNumber: 1, EpisodeNumber: 2, AirDate: "2002-09-27", Overview: "Second."},
+	}
+	if !reflect.DeepEqual(episodes, wantEpisodes) {
+		t.Errorf("episodes = %#v, want %#v", episodes, wantEpisodes)
+	}
+	if missing, err := client.SeasonEpisodes(ctx, 180, 7, "en-US"); err != nil || len(missing) != 0 {
+		t.Errorf("missing season = %#v, %v; want none", missing, err)
+	}
+	if len(*requests) != 1 {
+		t.Errorf("made %d requests, want 1", len(*requests))
+	}
+}
+
+func TestShowDetailsAndAliases(t *testing.T) {
+	client, _ := fixtureClient(t, map[string]string{
+		"/shows/180":      `{"id":180,"name":"Firefly","premiered":"2002-09-20"}`,
+		"/shows/180/akas": `[{"name":"Светлячок","country":{"code":"RU"}},{"name":"Firefly: Der Aufbruch","country":null}]`,
+	})
+	show, err := client.ShowDetails(context.Background(), 180, "en-US")
+	if err != nil || show.ID != 180 || show.Name != "Firefly" {
+		t.Errorf("show = %#v, %v", show, err)
+	}
+	aliases, err := client.ShowAliases(context.Background(), 180)
+	if want := []string{"Светлячок", "Firefly: Der Aufbruch"}; err != nil || !reflect.DeepEqual(aliases, want) {
+		t.Errorf("aliases = %q, %v; want %q", aliases, err, want)
+	}
+
+	_, err = client.ShowDetails(context.Background(), 5, "en-US")
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 404 || !strings.Contains(err.Error(), "TVmaze") {
+		t.Errorf("unknown show error = %v", err)
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (trip roundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	return trip(request)
+}
+
+func respond(status int, body, retryAfter string) *http.Response {
+	response := &http.Response{
+		StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)),
+	}
+	if retryAfter != "" {
+		response.Header.Set("Retry-After", retryAfter)
+	}
+	return response
+}
+
+// The tests below run on the fake clock of synctest.
+
+func TestRateLimitedRequestsAreRetriedAfterAPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(*http.Request) (*http.Response, error) {
+				calls++
+				switch calls {
+				case 1:
+					return respond(429, "", ""), nil
+				case 2:
+					return respond(429, "", "7"), nil
+				}
+				return respond(200, `{"id":1,"name":"Show"}`, ""), nil
+			})})
+		start := time.Now()
+		show, err := client.ShowDetails(t.Context(), 1, "")
+		if err != nil || show.Name != "Show" {
+			t.Fatalf("show = %#v, %v", show, err)
+		}
+		if waited := time.Since(start); waited < 9*time.Second || waited > 15*time.Second {
+			t.Errorf("waited %s, want a few seconds and then the 7 asked for", waited)
+		}
+	})
+}
+
+func TestRateLimitBackoffIsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(*http.Request) (*http.Response, error) {
+				calls++
+				return respond(429, "", "86400"), nil
+			})})
+		start := time.Now()
+		_, err := client.ShowDetails(t.Context(), 1, "")
+		if err == nil || !strings.Contains(err.Error(), "too many requests") {
+			t.Errorf("error = %v, want the rate limit", err)
+		}
+		if waited := time.Since(start); calls < 2 || calls > 5 || waited > time.Minute {
+			t.Errorf("gave up after %d calls and %s", calls, waited)
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start = time.Now()
+		if _, err := client.ShowDetails(ctx, 1, ""); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("cancelled backoff error = %v", err)
+		}
+		if waited := time.Since(start); waited > time.Second {
+			t.Errorf("cancellation took %s", waited)
+		}
+	})
+}
+
+func TestRequestsStayWithinTheRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var times []time.Time
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(*http.Request) (*http.Response, error) {
+				times = append(times, time.Now())
+				return respond(200, `[]`, ""), nil
+			})})
+		for id := range 50 {
+			if _, err := client.ShowAliases(t.Context(), id+1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(times) != 50 {
+			t.Fatalf("made %d requests, want 50", len(times))
+		}
+		for index := 20; index < len(times); index++ {
+			if window := times[index].Sub(times[index-20]); window < 10*time.Second {
+				t.Fatalf("requests %d to %d took %s, more than 20 in 10 seconds", index-19, index+1, window)
+			}
+		}
+		if times[19].Sub(times[0]) > time.Second {
+			t.Error("a small batch is slowed down")
+		}
+	})
+}
