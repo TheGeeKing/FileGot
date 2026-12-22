@@ -25,6 +25,10 @@ type File struct {
 	// From is the original path and To the one the batch gave the file.
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Provider and ProviderID identify the match that named the file. Older
+	// batches lack them.
+	Provider   string `json:"provider,omitempty"`
+	ProviderID int    `json:"provider_id,omitempty"`
 	// RevertedAt is when the file was put back at From.
 	RevertedAt *time.Time `json:"reverted_at,omitempty"`
 	// Dates is nil for a file whose timestamps the batch did not change.
