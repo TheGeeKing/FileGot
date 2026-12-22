@@ -206,6 +206,10 @@ func TestIDHint(t *testing.T) {
 			want: Identifier{Source: IMDB, Value: "tt0111161"}, ok: true,
 		},
 		{path: filepath.Join("Movies [tmdb-999]", "Film [tmdb-0].mkv"), want: Identifier{Source: TMDB, Value: "999"}, ok: true},
+		// The tags of the media center helpers.
+		{path: "Film {tmdb=123}.mkv", want: Identifier{Source: TMDB, Value: "123"}, ok: true},
+		{path: "Film [tmdbid=123].mkv", want: Identifier{Source: TMDB, Value: "123"}, ok: true},
+		{path: filepath.Join("Show [tmdbid-123]", "Show.S01E01.mkv"), want: Identifier{Source: TMDB, Value: "123"}, ok: true},
 		{path: "Film [tmdb-nope].mkv"},
 		{path: "Film [tvdb--1].mkv"},
 		{path: "Film [imdb-123].mkv"},
