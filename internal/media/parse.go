@@ -94,7 +94,9 @@ func Parse(path string) Parsed {
 		// 10x10 (2018). So is a number that starts the title of the folder.
 		_, year := titleAndYear(base)
 		_, identified := identifierIn(base)
-		titled := (year > 0 || identified) && match[5] == ""
+		// A later E02 numbers a show such as 3x3 Eyes.
+		numbered := match[4] == "" && showEpisodePattern.MatchString(base)
+		titled := (year > 0 || identified || numbered) && match[5] == ""
 		if hints := ParentHints(path); len(hints) > 0 && !titled && !startsWithWord(hints[0].Query, match[1]) {
 			parsed := Parsed{
 				Kind: Episode, Query: hints[0].Query, Year: hints[0].Year,
