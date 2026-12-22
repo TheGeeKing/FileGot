@@ -136,11 +136,14 @@ func bindings(metadata Metadata) map[string]string {
 	set("aco", audioCodecProfile(audio))
 	set("width", digits(video["Width"]))
 	set("height", digits(video["Height"]))
+	lines := resolutionClass(result["width"], result["height"])
 	if result["width"] != "" && result["height"] != "" {
 		result["resolution"] = result["width"] + "x" + result["height"]
-		result["vf"] = result["height"] + scan(video)
+		if lines > 0 {
+			result["vf"] = strconv.Itoa(lines) + scan(video)
+		}
 	}
-	if height, _ := strconv.Atoi(result["height"]); height >= 2160 {
+	if lines >= 2160 {
 		result["vk"] = "4K"
 	}
 	set("hpi", result["height"]+scan(video))
@@ -158,7 +161,7 @@ func bindings(metadata Metadata) map[string]string {
 	set("af", channelCount(audio["Channels"]))
 	set("channels", channelLayout(audio["Channels"]))
 	set("acf", audioChannelFormat(audio))
-	set("hd", definition(result["height"]))
+	set("hd", definition(lines))
 	if ratio, err := strconv.ParseFloat(video["DisplayAspectRatio"], 64); err == nil && ratio > 1.37 {
 		result["ws"] = "WS"
 	}
@@ -349,14 +352,41 @@ func audioChannelFormat(audio map[string]string) string {
 	return codec + channels
 }
 
-func definition(height string) string {
-	value, _ := strconv.Atoi(height)
+// resolutionClass returns the line count of the standard frame the video was
+// made for. Cropping black bars shortens one side only, so reaching either the
+// width or the height of a standard is enough, with 5% of slack for bars cropped
+// on both axes and for padding. Heights that fit no standard are kept as is.
+func resolutionClass(width, height string) int {
+	long, _ := strconv.Atoi(width)
+	short, _ := strconv.Atoi(height)
+	if short == 0 {
+		return 0
+	}
+	if long > 0 && short > long { // Portrait video is classified by its short side.
+		long, short = short, long
+	}
+	for _, standard := range []struct{ width, height int }{
+		{7680, 4320}, {3840, 2160}, {2560, 1440}, {1920, 1080},
+		{1280, 720}, {1024, 576}, {854, 480}, {640, 360},
+	} {
+		if long*100 < standard.width*95 && short*100 < standard.height*95 {
+			continue
+		}
+		if short*100 > standard.height*105 {
+			return short
+		}
+		return standard.height
+	}
+	return short
+}
+
+func definition(lines int) string {
 	switch {
-	case value >= 2160:
+	case lines >= 2160:
 		return "UHD"
-	case value >= 720:
+	case lines >= 720:
 		return "HD"
-	case value > 0:
+	case lines > 0:
 		return "SD"
 	default:
 		return ""

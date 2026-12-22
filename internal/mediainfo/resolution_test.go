@@ -1,0 +1,82 @@
+package mediainfo_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/TheGeeKing/FileGot/internal/mediainfo"
+)
+
+func videoBindings(t *testing.T, width, height, scanType string) map[string]string {
+	t.Helper()
+	metadata, err := mediainfo.DecodeString(fmt.Sprintf(
+		`{"media":{"track":[{"@type":"General"},{"@type":"Video","Width":%q,"Height":%q,"ScanType":%q}]}}`,
+		width, height, scanType,
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return metadata.Bindings
+}
+
+func TestResolutionClassUsesWidthAndHeight(t *testing.T) {
+	tests := []struct {
+		name, width, height, scanType string
+		vf, vk, hd                    string
+	}{
+		{"cropped 4K", "3840", "1600", "", "2160p", "4K", "UHD"},
+		{"cropped 1080p", "1920", "800", "", "1080p", "", "HD"},
+		{"cropped 720p", "1280", "534", "", "720p", "", "HD"},
+		{"cropped 1440p", "2560", "1072", "", "1440p", "", "HD"},
+		{"cropped 8K", "7680", "3200", "", "4320p", "4K", "UHD"},
+		{"cropped 480p", "854", "356", "", "480p", "", "SD"},
+		{"cropped on both axes", "1916", "796", "", "1080p", "", "HD"},
+		{"cropped DCI 4K", "4096", "1716", "", "2160p", "4K", "UHD"},
+		{"cropped interlaced", "1920", "800", "Interlaced", "1080i", "", "HD"},
+
+		{"full 4K", "3840", "2160", "Progressive", "2160p", "4K", "UHD"},
+		{"full 1080i", "1920", "1080", "Interlaced", "1080i", "", "HD"},
+		{"full 720p", "1280", "720", "", "720p", "", "HD"},
+		{"padded 1080p", "1920", "1088", "", "1080p", "", "HD"},
+		{"4:3 4K", "2880", "2160", "", "2160p", "4K", "UHD"},
+		{"4:3 1080p", "1440", "1080", "", "1080p", "", "HD"},
+		{"4:3 720p", "960", "720", "", "720p", "", "HD"},
+		{"PAL", "720", "576", "Interlaced", "576i", "", "SD"},
+		{"NTSC", "720", "480", "", "480p", "", "SD"},
+		{"VGA", "640", "480", "", "480p", "", "SD"},
+		{"360p", "640", "360", "", "360p", "", "SD"},
+		{"below every standard", "320", "240", "", "240p", "", "SD"},
+		{"between standards", "1600", "900", "", "900p", "", "HD"},
+		{"between SD standards", "960", "540", "", "540p", "", "SD"},
+
+		{"portrait 4K", "2160", "3840", "", "2160p", "4K", "UHD"},
+		{"portrait 1080p", "1080", "1920", "", "1080p", "", "HD"},
+		{"portrait 720p", "720", "1280", "", "720p", "", "HD"},
+
+		{"missing width", "", "2160", "", "", "4K", "UHD"},
+		{"missing height", "1920", "", "", "", "", ""},
+		{"missing both", "", "", "", "", "", ""},
+		{"zero dimensions", "0", "0", "", "", "", ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := videoBindings(t, test.width, test.height, test.scanType)
+			for name, want := range map[string]string{"vf": test.vf, "vk": test.vk, "hd": test.hd} {
+				if got[name] != want {
+					t.Errorf("%s = %q, want %q", name, got[name], want)
+				}
+			}
+		})
+	}
+}
+
+func TestExactDimensionBindingsIgnoreResolutionClass(t *testing.T) {
+	got := videoBindings(t, "1920", "800", "Interlaced")
+	for name, want := range map[string]string{
+		"width": "1920", "height": "800", "resolution": "1920x800", "hpi": "800i",
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+}
