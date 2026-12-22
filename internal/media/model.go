@@ -49,6 +49,7 @@ type Candidate struct {
 	Season               int
 	Episode              int
 	Episodes             []int // set when one file holds several episodes
+	ShowEpisode          int   // lookup key of an imported episode, never used for naming
 	EpisodeTMDBID        int
 	EpisodeTitle         string
 	OriginalEpisodeTitle string

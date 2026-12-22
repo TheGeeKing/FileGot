@@ -894,6 +894,10 @@ func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.E
 			EpisodeTitle: episode.Name, OriginalEpisodeTitle: episode.OriginalName,
 			EpisodeTMDBID: episode.ID, AirDate: episode.AirDate, Overview: episode.Overview,
 			PosterPath: show.PosterPath, OriginalLanguage: show.OriginalLanguage,
+			ShowEpisode: chooseShowEpisode(
+				episode.ShowEpisode,
+				showEpisodes[episodePositionKey(episode.SeasonNumber, episode.EpisodeNumber)],
+			),
 		}
 		if options.PreferOriginalTitle && episode.OriginalName != "" {
 			candidate.EpisodeTitle = episode.OriginalName
@@ -915,10 +919,7 @@ func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.E
 			Parsed: media.Parsed{
 				Kind: media.Episode, Query: title, Year: candidate.SeriesYear,
 				Season: candidate.Season, Episode: candidate.Episode,
-				ShowEpisode: chooseShowEpisode(
-					episode.ShowEpisode,
-					showEpisodes[episodePositionKey(candidate.Season, candidate.Episode)],
-				),
+				ShowEpisode: candidate.ShowEpisode,
 			},
 			Candidate: candidate, Proposed: proposed, Status: media.Expected,
 			Message: "waiting for a local file",
@@ -1401,6 +1402,7 @@ func unpairedExpected(file media.File, options settings.Settings) (media.File, e
 	file.Parsed = media.Parsed{
 		Kind: media.Episode, Query: file.Candidate.Title, Year: file.Candidate.SeriesYear,
 		Season: file.Candidate.Season, Episode: file.Candidate.Episode,
+		ShowEpisode: file.Candidate.ShowEpisode,
 	}
 	file.PairedFrom = media.Parsed{}
 	file.Proposed = proposed
