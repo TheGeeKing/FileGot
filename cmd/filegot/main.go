@@ -13,22 +13,20 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/update"
 )
 
-const appID = "com.github.thegeeking.filegot"
-
 func main() {
 	if executable, err := os.Executable(); err == nil {
 		update.Cleanup(executable)
 	}
 
-	a := app.NewWithID(appID)
+	a := app.NewWithID(settings.AppID)
 
-	configDir, err := os.UserConfigDir()
+	historyPath, err := settings.HistoryPath()
 	if err != nil {
-		log.Printf("resolve configuration directory: %v", err)
-		configDir = "."
+		log.Print(err)
+		historyPath = filepath.Join("FileGot", "last-rename.json")
 	}
 
 	store := settings.NewStore(a.Preferences())
-	renamer := rename.NewManager(filepath.Join(configDir, "FileGot", "last-rename.json"))
+	renamer := rename.NewManager(historyPath)
 	ui.New(a, store, renamer).Run()
 }
