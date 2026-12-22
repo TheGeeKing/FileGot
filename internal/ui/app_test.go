@@ -403,7 +403,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 
 	options := settings.Defaults()
 	engine := matcher.New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
-	movie, id, err := manualSearchParsed("Dune", "2024", "Movie", "", media.Parsed{})
+	movie, id, err := manualSearchParsed("Dune", "2024", "Movie", "", "", "", media.Parsed{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +419,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 		Path: "The.Last.of.Us.S01E03.mkv", Status: media.Unmatched,
 		Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 3},
 	}
-	episode, id, err := manualSearchParsed("The Last of Us", "2023", "TV series", "", file.Parsed)
+	episode, id, err := manualSearchParsed("The Last of Us", "2023", "TV series", "1", "3", "", file.Parsed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 	if err != nil || len(shows) != 1 || shows[0].Season != 1 || shows[0].Episode != 3 {
 		t.Fatalf("TV search = %#v, %v", shows, err)
 	}
-	exact, id, err := manualSearchParsed("", "ignored", "TV series", "88", file.Parsed)
+	exact, id, err := manualSearchParsed("", "ignored", "TV series", "1", "3", "88", file.Parsed)
 	if err != nil || id != 88 {
 		t.Fatalf("exact request = %#v, %d, %v", exact, id, err)
 	}
@@ -435,7 +435,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 	if err != nil || candidate.ID != 88 || candidate.Season != 1 || candidate.Episode != 3 {
 		t.Fatalf("exact TV lookup = %#v, %v", candidate, err)
 	}
-	exact, id, err = manualSearchParsed("", "", "Movie", "99", media.Parsed{})
+	exact, id, err = manualSearchParsed("", "", "Movie", "", "", "99", media.Parsed{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +446,7 @@ func TestManualReviewSearchMovieAndEpisode(t *testing.T) {
 }
 
 func TestManualReviewSearchRequiresTitle(t *testing.T) {
-	if _, _, err := manualSearchParsed("", "bad", "Movie", "", media.Parsed{}); err == nil {
+	if _, _, err := manualSearchParsed("", "bad", "Movie", "", "", "", media.Parsed{}); err == nil {
 		t.Fatal("empty title should fail validation")
 	}
 }

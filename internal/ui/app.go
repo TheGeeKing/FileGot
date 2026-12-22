@@ -1563,6 +1563,8 @@ func (application *Application) reviewSelected() {
 	}
 	options := application.settings.Load()
 	candidates := reviewCandidates(file.Candidates)
+	// reviewed carries the episode numbers entered in the manual search to Resolve.
+	reviewed := file.Parsed
 	selected := -1
 	message := widget.NewLabel(fmt.Sprintf("Select the best match for %q.", file.Parsed.Query))
 	message.Wrapping = fyne.TextWrapWord
@@ -1617,8 +1619,9 @@ func (application *Application) reviewSelected() {
 		if selectedCandidate.Kind == media.Episode && file.Parsed.Kind == media.Episode {
 			indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
 		}
+		input[index].Parsed = reviewed
 		message.SetText("Loading metadata…")
-		go func() {
+		application.tasks.Go(func() {
 			engine := matcher.New(application.tmdbClient(options.TMDBToken))
 			resolved := engine.ResolveGroup(reviewCtx, input, indices, selectedCandidate, options)
 			application.markMetadataPending(resolved)
@@ -1638,7 +1641,7 @@ func (application *Application) reviewSelected() {
 				application.setStatus(fmt.Sprintf("Match applied to %d file(s).", len(indices)))
 				application.refresh()
 			})
-		}()
+		})
 	})
 	setEnabled(selectButton, len(candidates) > 0)
 	buttons := []fyne.CanvasObject{selectButton}
@@ -1661,7 +1664,22 @@ func (application *Application) reviewSelected() {
 		yearEntry.SetText(optionalNumber(file.Parsed.Year))
 		idEntry := widget.NewEntry()
 		idEntry.SetPlaceHolder("Optional")
-		kindSelect := widget.NewSelect([]string{"Movie", "TV series"}, nil)
+		seasonEntry, episodeEntry := widget.NewEntry(), widget.NewEntry()
+		if file.Parsed.ShowEpisode > 0 {
+			episodeEntry.SetPlaceHolder(fmt.Sprintf("E%02d", file.Parsed.ShowEpisode))
+		} else if file.Parsed.Kind == media.Episode {
+			seasonEntry.SetText(strconv.Itoa(file.Parsed.Season))
+			episodeEntry.SetText(optionalNumber(file.Parsed.Episode))
+		}
+		kindSelect := widget.NewSelect([]string{"Movie", "TV series"}, func(kind string) {
+			for _, entry := range []*widget.Entry{seasonEntry, episodeEntry} {
+				if kind == "TV series" {
+					entry.Enable()
+				} else {
+					entry.Disable()
+				}
+			}
+		})
 		kindSelect.SetSelected("Movie")
 		if file.Parsed.Kind == media.Episode {
 			kindSelect.SetSelected("TV series")
@@ -1670,15 +1688,21 @@ func (application *Application) reviewSelected() {
 		searchButton := widget.NewButtonWithIcon("Search", theme.SearchIcon(), nil)
 		searchButton.OnTapped = func() {
 			parsed, tmdbID, err := manualSearchParsed(
-				titleEntry.Text, yearEntry.Text, kindSelect.Selected, idEntry.Text, file.Parsed,
+				titleEntry.Text, yearEntry.Text, kindSelect.Selected,
+				seasonEntry.Text, episodeEntry.Text, idEntry.Text, file.Parsed,
 			)
 			if err != nil {
 				message.SetText(err.Error())
 				return
 			}
+			reviewed = file.Parsed
+			if parsed.Kind == media.Episode {
+				reviewed = parsed
+				reviewed.Query, reviewed.Year = file.Parsed.Query, file.Parsed.Year
+			}
 			setEnabled(searchButton, false)
 			message.SetText("Searching TMDB…")
-			go func() {
+			application.tasks.Go(func() {
 				engine := matcher.New(application.tmdbClient(options.TMDBToken))
 				var found []media.Candidate
 				if tmdbID > 0 {
@@ -1712,14 +1736,16 @@ func (application *Application) reviewSelected() {
 					message.SetText(fmt.Sprintf("Found %d match(es). Choose one below.", len(candidates)))
 					candidateList.Select(0)
 				})
-			}()
+			})
 		}
 		searchControls = container.NewVBox(
 			widget.NewForm(widget.NewFormItem("Title", titleEntry)),
 			container.NewGridWithColumns(
-				3,
+				5,
 				container.NewVBox(widget.NewLabel("Year"), yearEntry),
 				container.NewVBox(widget.NewLabel("Type"), kindSelect),
+				container.NewVBox(widget.NewLabel("Season"), seasonEntry),
+				container.NewVBox(widget.NewLabel("Episode"), episodeEntry),
 				container.NewVBox(widget.NewLabel("TMDB ID"), idEntry),
 			),
 			container.NewCenter(searchButton),
@@ -2657,20 +2683,24 @@ func reviewParsed(kind, query, year, season, episode string) (media.Parsed, erro
 	return parsed, nil
 }
 
-func manualSearchParsed(title, year, kind, id string, original media.Parsed) (media.Parsed, int, error) {
+func manualSearchParsed(
+	title, year, kind, season, episode, id string,
+	original media.Parsed,
+) (media.Parsed, int, error) {
 	parsed := media.Parsed{Query: strings.TrimSpace(title)}
+	var err error
 	switch kind {
 	case "Movie":
 		parsed.Kind = media.Movie
 	case "TV series":
-		parsed.Kind = media.Episode
-		parsed.Season = original.Season
-		parsed.Episode = original.Episode
+		if parsed, err = withEpisodeNumbers(original, season, episode); err != nil {
+			return parsed, 0, err
+		}
+		parsed.Query, parsed.Year = strings.TrimSpace(title), 0
 	default:
 		return parsed, 0, fmt.Errorf("type is required")
 	}
 	tmdbID := 0
-	var err error
 	if strings.TrimSpace(id) != "" {
 		if tmdbID, err = parseRequiredNumber("TMDB ID", id); err != nil || tmdbID == 0 {
 			return parsed, 0, fmt.Errorf("TMDB ID must be a positive number")
@@ -2684,6 +2714,28 @@ func manualSearchParsed(title, year, kind, id string, original media.Parsed) (me
 		return parsed, 0, err
 	}
 	return parsed, 0, nil
+}
+
+// withEpisodeNumbers returns original as an episode with the entered numbers.
+// Blank numbers keep a show-wide episode number, which Resolve converts.
+func withEpisodeNumbers(original media.Parsed, season, episode string) (media.Parsed, error) {
+	parsed := original
+	parsed.Kind = media.Episode
+	if original.ShowEpisode > 0 && strings.TrimSpace(season+episode) == "" {
+		return parsed, nil
+	}
+	var err error
+	if parsed.Season, err = parseRequiredNumber("season", season); err != nil {
+		return parsed, err
+	}
+	if parsed.Episode, err = parseRequiredNumber("episode", episode); err != nil || parsed.Episode == 0 {
+		return parsed, fmt.Errorf("episode must be a positive number")
+	}
+	parsed.ShowEpisode = 0
+	if parsed.Episode != original.Episode {
+		parsed.Episodes, parsed.MultiEpisode = nil, false
+	}
+	return parsed, nil
 }
 
 func reviewCandidates(candidates []media.Candidate) []media.Candidate {
