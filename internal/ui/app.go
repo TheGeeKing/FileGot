@@ -841,10 +841,14 @@ func (application *Application) addPaths(paths []string) {
 
 func (application *Application) addPathsNow(paths []string) {
 	options := application.settings.Load()
-	var skipped []error
+	var skipped []string
+	var skipErr error
 	discovered, err := application.discover(paths, media.DiscoverOptions{
 		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden,
-		OnSkip: func(_ string, err error) { skipped = append(skipped, err) },
+		OnSkip: func(folder string, err error) {
+			skipped = append(skipped, folder)
+			skipErr = err
+		},
 	})
 	if err != nil {
 		dialog.ShowError(err, application.window)
@@ -868,11 +872,7 @@ func (application *Application) addPathsNow(paths []string) {
 	if len(skipped) > 0 {
 		status += fmt.Sprintf("; skipped %d unreadable subfolder(s)", len(skipped))
 		// Automatic matching replaces the status, so a dialog reports them too.
-		failure := fmt.Errorf("skipped an unreadable subfolder: %w", skipped[0])
-		if len(skipped) > 1 {
-			failure = fmt.Errorf("skipped %d unreadable subfolders", len(skipped))
-		}
-		dialog.ShowError(failure, application.window)
+		dialog.ShowError(skippedError(skipped, skipErr), application.window)
 	}
 	application.setStatus(status + ".")
 	application.reconcileExpectedEpisodes()
@@ -885,6 +885,21 @@ func (application *Application) addPathsNow(paths []string) {
 		}
 		application.startMatch()
 	}
+}
+
+// skippedError gives the reason for a single skipped subfolder, or names the
+// first few of several.
+func skippedError(folders []string, err error) error {
+	if len(folders) == 1 {
+		return fmt.Errorf("skipped an unreadable subfolder: %w", err)
+	}
+	const limit = 5
+	named := folders[:min(limit, len(folders))]
+	message := fmt.Sprintf("skipped %d unreadable subfolders:\n%s", len(folders), strings.Join(named, "\n"))
+	if more := len(folders) - len(named); more > 0 {
+		message += fmt.Sprintf("\nand %d more", more)
+	}
+	return errors.New(message)
 }
 
 func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.Episode) (int, error) {

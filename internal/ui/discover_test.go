@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/TheGeeKing/FileGot/internal/media"
@@ -11,17 +13,26 @@ import (
 func TestAddingAFolderReportsSkippedSubfolders(t *testing.T) {
 	directory := t.TempDir()
 	movie := filepath.Join(directory, "Movie.2024.mkv")
-	first, second := filepath.Join(directory, "first"), filepath.Join(directory, "second")
+	var folders []string
+	for index := range 7 {
+		folders = append(folders, filepath.Join(directory, fmt.Sprintf("folder%d", index)))
+	}
 	for _, test := range []struct {
 		name           string
 		skipped        []string
 		status, dialog string
 	}{
 		{"none", nil, "Added 1 video file(s).", ""},
-		{"one", []string{first}, "Added 1 video file(s); skipped 1 unreadable subfolder(s).", first},
+		{"one", folders[:1], "Added 1 video file(s); skipped 1 unreadable subfolder(s).", folders[0]},
 		{
-			"several", []string{first, second},
-			"Added 1 video file(s); skipped 2 unreadable subfolder(s).", "2 unreadable subfolders",
+			"five", folders[:5],
+			"Added 1 video file(s); skipped 5 unreadable subfolder(s).",
+			"5 unreadable subfolders:\n" + strings.Join(folders[:5], "\n"),
+		},
+		{
+			"more than five", folders,
+			"Added 1 video file(s); skipped 7 unreadable subfolder(s).",
+			"7 unreadable subfolders:\n" + strings.Join(folders[:5], "\n") + "\nand 2 more",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -57,6 +68,8 @@ func TestAddingAFolderReportsSkippedSubfolders(t *testing.T) {
 				t.Error("no dialog reports the skipped subfolders")
 			} else if !dialogShows(application, test.dialog) {
 				t.Errorf("the dialog does not show %q", test.dialog)
+			} else if len(test.skipped) <= 5 && dialogShows(application, " more") {
+				t.Error("the dialog counts more folders although all are named")
 			}
 		})
 	}
