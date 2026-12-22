@@ -700,7 +700,7 @@ func TestAutomaticPairingRefusesAmbiguousExpectedEpisodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	application.files = append(application.files, media.File{
-		Path: `C:\media\Unknown.S01E01.mkv`,
+		Path: filepath.Join("media", "S01E01.mkv"),
 		Parsed: media.Parsed{
 			Kind: media.Episode, Season: 1, Episode: 1,
 		},
@@ -951,7 +951,7 @@ func TestEmbeddedMetadataUsesMovieAndEpisodeFields(t *testing.T) {
 
 func TestImportedEpisodeKeepsItsOwnMetadata(t *testing.T) {
 	application := newTestApplication(t)
-	path := `C:\media\Show.S01E01.mkv`
+	path := filepath.Join("media", "Show.S01E01.mkv")
 	application.files = []media.File{{Path: path, Parsed: media.Parse(path)}}
 	if _, err := application.importEpisodes(
 		tmdb.Show{ID: 42, Name: "Show", FirstAirDate: "2008-01-20"},
@@ -1251,7 +1251,7 @@ func TestNamingPatternRefreshesExpectedAndPairedRows(t *testing.T) {
 	application := newTestApplication(t)
 	options := application.settings.Load()
 	application.files = []media.File{{
-		Path:   `C:\media\Show.S01E01.mp4`,
+		Path:   filepath.Join("media", "Show.S01E01.mp4"),
 		Parsed: media.Parsed{Kind: media.Episode, Season: 1, Episode: 1},
 	}}
 	show := tmdb.Show{ID: 42, Name: "Show"}
