@@ -820,3 +820,28 @@ func TestReviewGroupKeepsReadyFilesWithAnotherTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchSearchesAFailingFilenameTitleOnce(t *testing.T) {
+	var searches atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Query().Get("query") == "Downloads" {
+			_, _ = writer.Write([]byte(`{"results":[{"id":1,"name":"Downloads"}]}`))
+			return
+		}
+		searches.Add(1)
+		http.Error(writer, `{"status_message":"bad request"}`, http.StatusBadRequest)
+	}))
+	defer server.Close()
+	engine := New(tmdb.NewWithHTTPClient("token", server.URL, server.Client()))
+	file := parsedFile("Downloads", "Breaking.Bad.S01E01.mkv")
+
+	got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
+
+	if got.Status != media.Review || len(got.Candidates) != 1 {
+		t.Errorf("status = %s with %d candidates, want review with the folder's", got.Status, len(got.Candidates))
+	}
+	if searches.Load() != 1 {
+		t.Errorf("filename title searched %d times, want 1", searches.Load())
+	}
+}

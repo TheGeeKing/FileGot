@@ -351,6 +351,22 @@ func (matcher *Matcher) searchEpisodeGroup(
 	options settings.Settings,
 	semaphore chan struct{},
 ) ([]media.Candidate, media.Candidate, media.Parsed, bool, error) {
+	type searchResult struct {
+		candidates []media.Candidate
+		err        error
+	}
+	searched := make(map[string]searchResult)
+	search := func(parsed media.Parsed) ([]media.Candidate, error) {
+		key := parsedKey(parsed)
+		result, done := searched[key]
+		if !done {
+			withLimit(ctx, semaphore, func() {
+				result.candidates, result.err = matcher.Search(ctx, parsed, options)
+			})
+			searched[key] = result
+		}
+		return result.candidates, result.err
+	}
 	seenQueries := make(map[string]struct{})
 	seenCandidates := make(map[int]struct{})
 	var candidates []media.Candidate
@@ -370,14 +386,12 @@ func (matcher *Matcher) searchEpisodeGroup(
 			}
 			seenQueries[key] = struct{}{}
 			var found []media.Candidate
-			withLimit(ctx, semaphore, func() {
-				found, lastErr = matcher.Search(ctx, parsed, options)
-			})
+			found, lastErr = search(parsed)
 			if lastErr != nil {
 				continue
 			}
 			if selected, automatic := automaticCandidate(parsed, found); automatic &&
-				(position == len(folders) || !matcher.filenameDisagrees(ctx, files[index], parsed, selected, options, semaphore)) {
+				(position == len(folders) || !filenameDisagrees(files[index], parsed, selected, search)) {
 				return found, selected, parsed, true, nil
 			}
 			for _, candidate := range found {
@@ -409,24 +423,18 @@ func hasFilenameTitle(file media.File) bool {
 
 // filenameDisagrees reports whether the filename's own title points to a show
 // other than selected, which was found from the title of a folder.
-func (matcher *Matcher) filenameDisagrees(
-	ctx context.Context,
+func filenameDisagrees(
 	file media.File,
 	folder media.Parsed,
 	selected media.Candidate,
-	options settings.Settings,
-	semaphore chan struct{},
+	search func(media.Parsed) ([]media.Candidate, error),
 ) bool {
 	own := file.Parsed
 	sameTitle := normalize(own.Query) == normalize(folder.Query) && (own.Year == 0 || own.Year == folder.Year)
 	if !hasFilenameTitle(file) || sameTitle || len(seasonFolderHints(file.Path)) > 0 {
 		return false
 	}
-	var found []media.Candidate
-	var err error
-	withLimit(ctx, semaphore, func() {
-		found, err = matcher.Search(ctx, own, options)
-	})
+	found, err := search(own)
 	if err != nil {
 		return true
 	}
