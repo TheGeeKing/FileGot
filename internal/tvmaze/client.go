@@ -33,6 +33,7 @@ const (
 	rateWindow = 10 * time.Second
 
 	maxAttempts   = 4
+	maxRedirects  = 3
 	maxRetryAfter = 10 * time.Second
 )
 
@@ -81,9 +82,17 @@ func New() *Client {
 }
 
 func NewWithHTTPClient(baseURL string, httpClient *http.Client) *Client {
-	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"), httpClient: httpClient, cache: make(map[string]any),
+	client := &Client{baseURL: strings.TrimRight(baseURL, "/"), cache: make(map[string]any)}
+	// A copy, whose redirects count in the rate limit like any other call.
+	limited := *httpClient
+	limited.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return errors.New("TVmaze redirects too many times")
+		}
+		return client.waitForTurn(request.Context())
 	}
+	client.httpClient = &limited
+	return client
 }
 
 type showResponse struct {
@@ -145,6 +154,20 @@ func (client *Client) SearchTV(
 func (client *Client) ShowDetails(ctx context.Context, id int, _ string) (tv.Show, error) {
 	response, err := load[showResponse](ctx, client, fmt.Sprintf("/shows/%d", id))
 	return response.show(), err
+}
+
+// LookupShow finds the show with an IMDb or TheTVDB ID, if TVmaze knows it.
+func (client *Client) LookupShow(ctx context.Context, identifier media.Identifier) (tv.Show, bool, error) {
+	parameter := "imdb"
+	if identifier.Source == media.TVDB {
+		parameter = "thetvdb"
+	}
+	response, err := load[showResponse](ctx, client, "/lookup/shows?"+url.Values{parameter: {identifier.Value}}.Encode())
+	var refusal *Error
+	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusNotFound {
+		return tv.Show{}, false, nil
+	}
+	return response.show(), err == nil, err
 }
 
 // ShowAliases returns the other names of a show, in any country.

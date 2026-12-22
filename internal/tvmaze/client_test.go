@@ -3,6 +3,7 @@ package tvmaze
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -223,6 +224,49 @@ func TestRequestsStayWithinTheRateLimit(t *testing.T) {
 		}
 		if times[19].Sub(times[0]) > time.Second {
 			t.Error("a small batch is slowed down")
+		}
+	})
+}
+
+func TestLookupFollowsTheRedirectWithinTheRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var requested []string
+		var times []time.Time
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(request *http.Request) (*http.Response, error) {
+				times = append(times, time.Now())
+				requested = append(requested, request.URL.RequestURI())
+				if request.UserAgent() != "FileGot" {
+					t.Errorf("User-Agent = %q", request.UserAgent())
+				}
+				switch {
+				case strings.HasSuffix(request.URL.RawQuery, "=404"):
+					return respond(404, "null", ""), nil
+				case request.URL.Path == "/lookup/shows":
+					response := respond(301, "", "")
+					response.Header.Set("Location", "https://tvmaze.test/shows/169")
+					return response, nil
+				}
+				return respond(200, `{"id":169,"name":"Breaking Bad"}`, ""), nil
+			})})
+		for index := range 15 {
+			identifier := media.Identifier{Source: media.TVDB, Value: fmt.Sprint(index + 1)}
+			if index == 0 {
+				identifier = media.Identifier{Source: media.IMDB, Value: "tt0903747"}
+			}
+			show, found, err := client.LookupShow(t.Context(), identifier)
+			if err != nil || !found || show.ID != 169 || show.Provider != media.ProviderTVmaze {
+				t.Fatalf("lookup = %#v, %t, %v", show, found, err)
+			}
+		}
+		if requested[0] != "/lookup/shows?imdb=tt0903747" || requested[2] != "/lookup/shows?thetvdb=2" {
+			t.Errorf("requests = %q", requested)
+		}
+		if len(times) != 30 || times[20].Sub(times[0]) < 10*time.Second {
+			t.Errorf("redirects do not count in the rate limit: %d requests", len(times))
+		}
+		if _, found, err := client.LookupShow(t.Context(), media.Identifier{Source: media.TVDB, Value: "404"}); found || err != nil {
+			t.Errorf("unknown ID = %t, %v; want not found without an error", found, err)
 		}
 	})
 }

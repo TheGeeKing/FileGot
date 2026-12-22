@@ -165,6 +165,16 @@ func (client *Client) ShowDetails(ctx context.Context, id int, language string) 
 	return show, err
 }
 
+// ErrNoToken reports that TMDB cannot be asked anything.
+var ErrNoToken = errors.New("TMDB Read Access Token is required")
+
+// ShowExternalIDs returns the IDs that link a show to other databases.
+func (client *Client) ShowExternalIDs(ctx context.Context, id int) (tv.ExternalIDs, error) {
+	var ids tv.ExternalIDs
+	err := client.get(ctx, fmt.Sprintf("/tv/%d/external_ids", id), nil, &ids)
+	return ids, err
+}
+
 func (client *Client) ShowCredits(ctx context.Context, id int) (Credits, error) {
 	var credits Credits
 	err := client.get(ctx, fmt.Sprintf("/tv/%d/credits", id), nil, &credits)
@@ -252,7 +262,7 @@ func (client *Client) Translations(ctx context.Context) ([]string, error) {
 
 func (client *Client) get(ctx context.Context, path string, values url.Values, target any) error {
 	if client.token == "" {
-		return errors.New("TMDB Read Access Token is required")
+		return ErrNoToken
 	}
 	endpoint := client.baseURL + path
 	if len(values) > 0 {

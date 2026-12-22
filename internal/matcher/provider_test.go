@@ -32,7 +32,18 @@ func newProviderFixture(t *testing.T, token string) *providerFixture {
 			if query := request.URL.Query().Get("q") + request.URL.Query().Get("query"); query != "" {
 				key += "?" + strings.ToLower(query)
 			}
+			if request.URL.Path == "/lookup/shows" {
+				key += "?" + request.URL.RawQuery
+			}
 			body, found := bodies[key]
+			if target, redirect := strings.CutPrefix(body, "redirect "); redirect {
+				http.Redirect(writer, request, target, http.StatusMovedPermanently)
+				return
+			}
+			if body == "unavailable" {
+				writer.WriteHeader(http.StatusBadGateway)
+				return
+			}
 			if !found && strings.HasPrefix(key, "/search") {
 				body, found = `[]`, true
 				if request.Header.Get("Authorization") != "" {
@@ -53,12 +64,19 @@ func newProviderFixture(t *testing.T, token string) *providerFixture {
 		"/search/tv?firefly":   `{"results":[{"id":180,"name":"Firefly","first_air_date":"2002-09-20"}]}`,
 		"/search/tv?tmdb only": `{"results":[{"id":5,"name":"TMDB Only"}]}`,
 		"/tv/180":              `{"id":180,"name":"Another Show","first_air_date":"1999-01-01"}`,
+		"/tv/77/external_ids":  `{"id":77,"imdb_id":"tt0303461","tvdb_id":null}`,
+		"/tv/78/external_ids":  `{"id":78,"imdb_id":"tt0000001","tvdb_id":78874}`,
+		"/tv/79/external_ids":  `{"id":79,"imdb_id":null,"tvdb_id":null}`,
+		"/tv/80/external_ids":  "unavailable",
 		"/tv/180/season/1":     `{"episodes":[{"id":77,"name":"TMDB Pilot","season_number":1,"episode_number":1}]}`,
 	})
 	firefly := `{"id":180,"name":"Firefly","premiered":"2002-09-20","genres":["Drama"]}`
 	second := serve(&fixture.tvmaze, map[string]string{
-		"/search/shows?firefly": `[{"show":` + firefly + `},{"show":{"id":9,"name":"Firefly Lane","premiered":"2021-02-03"}}]`,
-		"/shows/180":            firefly,
+		"/search/shows?firefly":        `[{"show":` + firefly + `},{"show":{"id":9,"name":"Firefly Lane","premiered":"2021-02-03"}}]`,
+		"/shows/180":                   firefly,
+		"/lookup/shows?imdb=tt0303461": "redirect /shows/180",
+		"/lookup/shows?thetvdb=78874":  "redirect /shows/180",
+		"/lookup/shows?imdb=tt0000502": "unavailable",
 		"/shows/180/episodes": `[
 			{"id":1,"name":"The Train Job","season":1,"number":1,"airdate":"2002-09-20"},
 			{"id":2,"name":"Bushwhacked","season":1,"number":2,"airdate":"2002-09-27"},
@@ -209,9 +227,6 @@ func TestExplicitIDsOnlyApplyToTheirProvider(t *testing.T) {
 	}{
 		{"TVmaze ID with TVmaze", "Any [tvmaze-180]", "", media.ProviderTVmaze},
 		{"TMDB ID with TMDB", "Any [tmdb-180]", "", media.ProviderTMDB},
-		{"TMDB ID with TVmaze", "Firefly {tmdb-180}", "TMDB ID", media.ProviderTVmaze},
-		{"TVDB ID with TVmaze", "Firefly {tvdb-180}", "TVDB ID", media.ProviderTVmaze},
-		{"IMDb ID with TVmaze", "Firefly {imdb-tt0303461}", "IMDB ID", media.ProviderTVmaze},
 		{"TVmaze ID with TMDB", "Firefly {tvmaze-180}", "TVmaze ID", media.ProviderTMDB},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -274,5 +289,61 @@ func TestSameIDOfTwoProvidersIsNotOneShow(t *testing.T) {
 	candidate := media.Candidate{Provider: media.ProviderTVmaze, ID: 180, Kind: media.Episode, Title: "Firefly"}
 	if got := EpisodeGroupIndices([]media.File{selected, other}, 0, candidate); len(got) != 1 {
 		t.Errorf("group = %v, want only the selected file", got)
+	}
+}
+
+func TestPathIDsOfOtherDatabasesLinkToTVmaze(t *testing.T) {
+	const linked = "Firefly - S01E01 - The Train Job.mkv"
+	for _, tt := range []struct {
+		name, token, folder, want string
+		status                    media.Status
+	}{
+		{"TMDB ID through IMDb", "token", "Wrong Title {tmdb-77}", linked, media.Ready},
+		{"TMDB ID through TheTVDB", "token", "Wrong Title {tmdb-78}", linked, media.Ready},
+		{"IMDb ID without a token", "", "Wrong Title {imdb-tt0303461}", linked, media.Ready},
+		{"TheTVDB ID without a token", "", "Wrong Title {tvdb-78874}", linked, media.Ready},
+
+		{"no token, exact title", "", "Firefly {tmdb-77}", linked, media.Ready},
+		{"no external ID, exact title", "token", "Firefly {tmdb-79}", linked, media.Ready},
+		{"unknown to TMDB, exact title", "token", "Firefly {tmdb-404}", linked, media.Ready},
+		{"unknown to TVmaze, exact title", "", "Firefly {imdb-tt0000001}", linked, media.Ready},
+		{"unknown to TVmaze, two titles", "", "The Office {tvdb-5}", "", media.Review},
+		{"unknown to TVmaze, no title", "", "Wrong Title {tvdb-5}", "", media.Unmatched},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newProviderFixture(t, tt.token)
+			got := matchPath(fixture, tvmazeOptions(), tt.folder, "S01E01.mkv")
+			if got.Status != tt.status || got.Proposed != tt.want {
+				t.Fatalf("match = %s %q (%s), want %s %q", got.Status, got.Proposed, got.Message, tt.status, tt.want)
+			}
+			want := media.TitleID{Provider: media.ProviderTVmaze, ID: 180, Kind: media.Episode}
+			if tt.status == media.Ready && got.Candidate.TitleID() != want {
+				t.Errorf("candidate = %#v, want TVmaze 180", got.Candidate.TitleID())
+			}
+		})
+	}
+}
+
+func TestLinkedIDIsLookedUpOnceForAFolder(t *testing.T) {
+	fixture := newProviderFixture(t, "token")
+	files := []media.File{
+		parsedFile("Wrong {tmdb-77}", "S01E01.mkv"), parsedFile("Wrong {tmdb-77}", "S01E02.mkv"),
+		parsedFile("Firefly {tmdb-404}", "S01E01.mkv"), parsedFile("Firefly {tmdb-404}", "S01E02.mkv"),
+	}
+	for _, file := range fixture.engine.Match(context.Background(), files, tvmazeOptions()) {
+		if file.Status != media.Ready {
+			t.Errorf("%s: %s (%s)", file.Path, file.Status, file.Message)
+		}
+	}
+	if calls := fixture.tmdb.Load(); calls != 2 {
+		t.Errorf("TMDB received %d requests, want one for each ID", calls)
+	}
+}
+
+func TestMoviesWithATMDBIDIgnoreTheTVProvider(t *testing.T) {
+	fixture := newProviderFixture(t, "token")
+	got := matchPath(fixture, tvmazeOptions(), "Dune {tmdb-1}.mkv")
+	if fixture.tvmaze.Load() != 0 || fixture.tmdb.Load() == 0 {
+		t.Errorf("match = %s (%s), with %d TVmaze requests", got.Status, got.Message, fixture.tvmaze.Load())
 	}
 }

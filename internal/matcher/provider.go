@@ -2,11 +2,15 @@ package matcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
+	"net/http"
+	"strconv"
+	"sync"
 
 	"github.com/TheGeeKing/FileGot/internal/media"
 	"github.com/TheGeeKing/FileGot/internal/settings"
+	"github.com/TheGeeKing/FileGot/internal/tmdb"
 	"github.com/TheGeeKing/FileGot/internal/tv"
 )
 
@@ -75,22 +79,103 @@ func addAliases(ctx context.Context, source aliasSource, parsed media.Parsed, ca
 	}
 }
 
-// checkIdentifier refuses an ID from a path that the provider in use for that
-// kind does not know. Translating it, or using the other provider, would guess.
-func checkIdentifier(kind media.Kind, identifier media.Identifier, options settings.Settings) error {
-	ofTVmaze := identifier.Source == media.TVMAZE
-	source := strings.ToUpper(string(identifier.Source))
-	if ofTVmaze {
-		source = media.ProviderTVmaze.Label()
+// linkSource is a provider that knows the IDs its shows have in other databases.
+type linkSource interface {
+	LookupShow(ctx context.Context, identifier media.Identifier) (tv.Show, bool, error)
+}
+
+// link is the show an ID from a path leads to at the selected provider.
+type link struct {
+	candidate media.Candidate
+	found     bool
+	err       error
+}
+
+// linkIdentifiers looks up the foreign IDs in the paths of episodes, once each,
+// when the selected provider is not the one that resolves them itself. An ID
+// that leads nowhere is not found; its files are searched by title instead.
+func (matcher *Matcher) linkIdentifiers(
+	ctx context.Context, files []media.File, options settings.Settings, semaphore chan struct{},
+) map[media.Identifier]link {
+	links := make(map[media.Identifier]link)
+	provider, err := matcher.tvProvider(options.TVProvider)
+	source, ok := provider.(linkSource)
+	if err != nil || !ok {
+		return links
 	}
-	switch {
-	case kind == media.Movie && ofTVmaze:
-		return fmt.Errorf("the path has a %s ID, but movies are matched with TMDB; choose the match in Review", source)
-	case kind == media.Episode && ofTVmaze != (options.TVProvider == media.ProviderTVmaze):
-		return fmt.Errorf(
-			"the path has a %s ID, which the selected TV provider %s cannot use; "+
-				"change the provider in Settings or choose the show in Review",
-			source, options.TVProvider.Label())
+	var mutex sync.Mutex
+	var wait sync.WaitGroup
+	for _, file := range files {
+		identifier, hinted := media.IDHint(file.Path)
+		if !hinted || identifier.Source == media.TVMAZE || file.Parsed.Kind != media.Episode ||
+			file.Imported || file.Reviewed.ID != 0 {
+			continue
+		}
+		mutex.Lock()
+		_, started := links[identifier]
+		if !started {
+			links[identifier] = link{err: context.Canceled} // until it is looked up
+		}
+		mutex.Unlock()
+		if started {
+			continue
+		}
+		wait.Go(func() {
+			withLimit(ctx, semaphore, func() {
+				show, found, err := matcher.linkShow(ctx, source, identifier)
+				mutex.Lock()
+				defer mutex.Unlock()
+				links[identifier] = link{showCandidate(show, media.Parsed{}, options), found, err}
+			})
+		})
+	}
+	wait.Wait()
+	return links
+}
+
+// linkShow finds the show of identifier at source. A TMDB ID goes through the
+// IDs that TMDB lists for the show, which takes a token.
+func (matcher *Matcher) linkShow(
+	ctx context.Context, source linkSource, identifier media.Identifier,
+) (tv.Show, bool, error) {
+	identifiers := []media.Identifier{identifier}
+	if identifier.Source == media.TMDB {
+		id, err := strconv.Atoi(identifier.Value)
+		if err != nil {
+			return tv.Show{}, false, nil
+		}
+		external, err := matcher.client.ShowExternalIDs(ctx, id)
+		var refusal *tmdb.Error
+		if errors.Is(err, tmdb.ErrNoToken) || errors.As(err, &refusal) && refusal.StatusCode == http.StatusNotFound {
+			return tv.Show{}, false, nil
+		}
+		if err != nil {
+			return tv.Show{}, false, err
+		}
+		identifiers = nil
+		if external.IMDB != "" {
+			identifiers = append(identifiers, media.Identifier{Source: media.IMDB, Value: external.IMDB})
+		}
+		if external.TVDB != 0 {
+			identifiers = append(identifiers, media.Identifier{Source: media.TVDB, Value: strconv.Itoa(external.TVDB)})
+		}
+	}
+	for _, identifier := range identifiers {
+		if show, found, err := source.LookupShow(ctx, identifier); found || err != nil {
+			return show, found, err
+		}
+	}
+	return tv.Show{}, false, nil
+}
+
+// checkIdentifier refuses a TVmaze ID from a path where TMDB is in use.
+func checkIdentifier(kind media.Kind, options settings.Settings) error {
+	if kind == media.Movie {
+		return errors.New("the path has a TVmaze ID, but movies are matched with TMDB; choose the match in Review")
+	}
+	if options.TVProvider != media.ProviderTVmaze {
+		return fmt.Errorf("the path has a TVmaze ID, but the selected TV provider is %s; "+
+			"change the provider in Settings or choose the show in Review", options.TVProvider.Label())
 	}
 	return nil
 }

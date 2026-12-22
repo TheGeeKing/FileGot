@@ -36,6 +36,8 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 	semaphore := make(chan struct{}, 4)
 	var wait sync.WaitGroup
 
+	links := matcher.linkIdentifiers(ctx, files, options, semaphore)
+
 	var tvGroups [][]int
 	var movieIndices []int
 	var hintedIndices []int
@@ -51,7 +53,9 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 			settled[index] = true
 			continue
 		}
-		if _, ok := media.IDHint(files[index].Path); ok {
+		identifier, hinted := media.IDHint(files[index].Path)
+		linked, foreign := links[identifier]
+		if hinted && (files[index].Parsed.Kind != media.Episode || !foreign || linked.found || linked.err != nil) {
 			hintedIndices = append(hintedIndices, index)
 			settled[index] = true
 			continue
@@ -137,7 +141,11 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 			defer wait.Done()
 			withLimit(ctx, semaphore, func() {
 				identifier, _ := media.IDHint(files[index].Path)
-				candidate, err := matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
+				linked, foreign := links[identifier]
+				candidate, err := linked.candidate, linked.err
+				if !foreign || files[index].Parsed.Kind != media.Episode {
+					candidate, err = matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
+				}
 				if err != nil {
 					setError(&files[index], err)
 					return
@@ -233,8 +241,10 @@ func (matcher *Matcher) LookupIdentifier(
 	identifier media.Identifier,
 	options settings.Settings,
 ) (media.Candidate, error) {
-	if err := checkIdentifier(parsed.Kind, identifier, options); err != nil {
-		return media.Candidate{}, err
+	if identifier.Source == media.TVMAZE {
+		if err := checkIdentifier(parsed.Kind, options); err != nil {
+			return media.Candidate{}, err
+		}
 	}
 	if identifier.Source == media.TMDB || identifier.Source == media.TVMAZE {
 		id, err := strconv.Atoi(identifier.Value)

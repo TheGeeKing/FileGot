@@ -19,6 +19,12 @@ type Show struct {
 	Genres           []Genre `json:"genres"`
 }
 
+// ExternalIDs are the IDs a show has in other databases, empty when unknown.
+type ExternalIDs struct {
+	IMDB string `json:"imdb_id"`
+	TVDB int    `json:"tvdb_id"`
+}
+
 type Genre struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
