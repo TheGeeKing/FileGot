@@ -369,7 +369,7 @@ func (matcher *Matcher) searchEpisodeGroup(
 	}
 	seenQueries := make(map[string]struct{})
 	seenCandidates := make(map[int]struct{})
-	var candidates []media.Candidate
+	var fromFolders, fromFilenames []media.Candidate
 	var lastErr error
 	for _, index := range indices {
 		folders := media.ParentHints(files[index].Path)
@@ -397,12 +397,35 @@ func (matcher *Matcher) searchEpisodeGroup(
 			for _, candidate := range found {
 				if _, seen := seenCandidates[candidate.ID]; !seen {
 					seenCandidates[candidate.ID] = struct{}{}
-					candidates = append(candidates, candidate)
+					if position < len(folders) {
+						fromFolders = append(fromFolders, candidate)
+					} else {
+						fromFilenames = append(fromFilenames, candidate)
+					}
 				}
 			}
 		}
 	}
+	candidates := interleave(fromFilenames, fromFolders)
+	if len(seasonFolderHints(files[indices[0]].Path)) > 0 {
+		candidates = interleave(fromFolders, fromFilenames)
+	}
 	return candidates, media.Candidate{}, media.Parsed{}, false, lastErr
+}
+
+// interleave alternates between two lists, so that a long one does not push the
+// other out of the few candidates a review shows.
+func interleave(first, second []media.Candidate) []media.Candidate {
+	var merged []media.Candidate
+	for position := range max(len(first), len(second)) {
+		if position < len(first) {
+			merged = append(merged, first[position])
+		}
+		if position < len(second) {
+			merged = append(merged, second[position])
+		}
+	}
+	return merged
 }
 
 // seasonFolderHints returns the folder titles of a file in a season folder. That

@@ -3,6 +3,7 @@ package matcher
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -816,6 +817,46 @@ func TestReviewGroupKeepsReadyFilesWithAnotherTitle(t *testing.T) {
 			slices.Sort(got)
 			if !slices.Equal(got, test.want) {
 				t.Errorf("group = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestReviewListsTheFilenameCandidatesFirst(t *testing.T) {
+	var many []string
+	for id := 100; id < 120; id++ {
+		many = append(many, fmt.Sprintf(`{"id":%d,"name":"Result %d"}`, id, id))
+	}
+	inexact := strings.Join(many, ",")
+	engine := showSearchEngine(t, map[string]string{
+		"Downloads": `{"id":1,"name":"Downloads"}`,
+		"Incoming":  inexact,
+		"Office US": `{"id":3,"name":"The Office"}`,
+		"Twins":     `{"id":4,"name":"Twins"},{"id":5,"name":"Twins"}`,
+		"One":       inexact,
+	})
+	for _, test := range []struct {
+		name    string
+		file    media.File
+		first   int
+		visible []int
+	}{
+		{"overruled folder", parsedFile("Downloads", "Office.US.S01E01.mkv"), 3, []int{3, 1}},
+		{"folder with many results", parsedFile("Incoming", "Office.US.S01E01.mkv"), 3, []int{3, 100}},
+		{"ambiguous show folder", parsedFile("Twins", "One.S01E01.mkv"), 100, []int{4, 5}},
+		{"ambiguous show with a season folder", parsedFile("Twins", "Season 1", "One.S01E01.mkv"), 4, []int{4, 5}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := engine.Match(context.Background(), []media.File{test.file}, settings.Defaults())[0]
+			if got.Status != media.Review || len(got.Candidates) == 0 || got.Candidates[0].ID != test.first {
+				t.Fatalf("%s = %s with %+v, want review starting with %d", got.Path, got.Status, got.Candidates, test.first)
+			}
+			// The review window shows ten candidates.
+			shown := got.Candidates[:min(10, len(got.Candidates))]
+			for _, id := range test.visible {
+				if !slices.ContainsFunc(shown, func(candidate media.Candidate) bool { return candidate.ID == id }) {
+					t.Errorf("candidate %d is not among the first ten", id)
+				}
 			}
 		})
 	}
