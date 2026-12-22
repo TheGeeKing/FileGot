@@ -1,0 +1,56 @@
+package media
+
+import (
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func TestParseLeadingEpisodeNumber(t *testing.T) {
+	seasonal := Parsed{Kind: Episode, Query: "Lost", Season: 1, Episode: 2}
+	showWide := Parsed{Kind: Episode, Query: "Lost", ShowEpisode: 5}
+	tests := []struct {
+		path string
+		want Parsed
+	}{
+		{filepath.Join("Lost", "1x02.mkv"), seasonal},
+		{filepath.Join("Lost", "Season 1", "1x02 - Title.mkv"), seasonal},
+		{filepath.Join("Lost", "1x02.Title.1080p.mkv"), seasonal},
+		{filepath.Join("Lost", "1x02 1920x1080.mkv"), seasonal},
+		{filepath.Join("Lost", "1x02 - 1969.mkv"), seasonal},
+		{filepath.Join("Lost", "1x02.-.1969.mkv"), seasonal},
+		{filepath.Join("Lost (2004)", "1x02.mkv"), Parsed{Kind: Episode, Query: "Lost", Year: 2004, Season: 1, Episode: 2}},
+		{filepath.Join("Lost", "E05.mkv"), showWide},
+		{filepath.Join("Lost", "Season 1", "e05 - Title.mkv"), showWide},
+		{filepath.Join("Lost", "E05.Title.1080p.mkv"), showWide},
+		{filepath.Join("Lost", "E05 - Part E2.mkv"), showWide},
+	}
+	for _, test := range tests {
+		t.Run(test.path, func(t *testing.T) {
+			if got := Parse(test.path); !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("Parse(%q) = %#v, want %#v", test.path, got, test.want)
+			}
+		})
+	}
+}
+
+func TestParseLeadingNumberMovie(t *testing.T) {
+	tests := []struct {
+		name string
+		want Parsed
+	}{
+		{"1920x1080.mkv", Parsed{Kind: Movie, Query: "1920x1080"}},
+		{"E11even.mkv", Parsed{Kind: Movie, Query: "E11even"}},
+		{"E.T. (1982).mkv", Parsed{Kind: Movie, Query: "E T", Year: 1982}},
+		{"E20 II (2021).mkv", Parsed{Kind: Movie, Query: "E20 II", Year: 2021}},
+		{"10x10.2018.1080p.mkv", Parsed{Kind: Movie, Query: "10x10", Year: 2018}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join("Movies", test.name)
+			if got := Parse(path); !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("Parse(%q) = %#v, want %#v", path, got, test.want)
+			}
+		})
+	}
+}
