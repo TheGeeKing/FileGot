@@ -3,6 +3,7 @@ package media
 import (
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -67,13 +68,27 @@ func (set *PathSet) Add(path string) bool {
 	folder, known := set.folders.ids[foldCase(filepath.Dir(path))]
 	if known {
 		entry := pathEntry{folder: folder, name: foldCase(filepath.Base(path))}
-		if len(set.entries[entry]) > 0 {
+		if slices.ContainsFunc(set.entries[entry], func(other string) bool {
+			return set.folders.sameFile(path, other, folder)
+		}) {
 			return false
 		}
 		set.entries[entry] = append(set.entries[entry], path)
 	}
 	set.paths[key] = struct{}{}
 	return true
+}
+
+// sameFile confirms that two paths whose folders have the same identity lead to
+// one file. Some network and virtual drives give the same identity to several
+// folders, or to everything, and a file must not be dropped because of that.
+func (folders *Folders) sameFile(left, right string, folder fileID) bool {
+	leftID, err := folders.identify(left)
+	if err != nil || leftID.index == 0 || leftID == folder {
+		return false
+	}
+	rightID, err := folders.identify(right)
+	return err == nil && leftID == rightID
 }
 
 func foldCase(path string) string {
