@@ -279,6 +279,18 @@ func (value Settings) LibraryRoot(kind media.Kind) string {
 	return ""
 }
 
+// LibraryFolders returns the folders below the library root that hold candidate.
+func (value Settings) LibraryFolders(candidate media.Candidate) ([]string, error) {
+	if value.NamingMode != NamingAdvanced {
+		return media.LibraryFolders(candidate, value.SpecialsFolder)
+	}
+	template := value.MovieTemplate
+	if candidate.Kind == media.Episode {
+		template = value.EpisodeTemplate
+	}
+	return media.AdvancedLibraryFolders(template, candidate, value.SpecialsFolder)
+}
+
 func (value Settings) FormatName(originalPath string, candidate media.Candidate) (string, error) {
 	return value.FormatNameWithMetadata(originalPath, candidate, mediainfo.Metadata{})
 }

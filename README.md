@@ -92,6 +92,66 @@ TV/Series Title (Year)/Season 01/Series Title - S01E02 - Episode Title.ext
 TV/Series Title (Year)/Season 00/Series Title - S00E01 - Special Title.ext
 ```
 
+### Media center layouts
+
+In **Advanced** naming mode, `{plex}`, `{kodi}`, `{emby}` and `{jellyfin}` name
+files the way these media servers expect. Add `.id` (`{plex.id}`) to include the
+provider ID. The servers are naming targets only: FileGot is not affiliated with
+them and does not contact them.
+
+Movies, below the movie library:
+
+| Template | Organize destination |
+| --- | --- |
+| `{plex}` `{kodi}` `{emby}` `{jellyfin}` | `Dune (2021)/Dune (2021).ext` |
+| `{plex.id}` | `Dune (2021) {tmdb-438631}/Dune (2021) {tmdb-438631}.ext` |
+| `{kodi.id}` | `Dune (2021) {tmdb=438631}/Dune (2021) {tmdb=438631}.ext` |
+| `{emby.id}` | `Dune (2021) [tmdbid=438631]/Dune (2021) [tmdbid=438631].ext` |
+| `{jellyfin.id}` | `Dune (2021) [tmdbid-438631]/Dune (2021) [tmdbid-438631].ext` |
+
+TV, below the TV library:
+
+| Template | Organize destination |
+| --- | --- |
+| `{plex}` | `Series (2020)/Season 01/Series (2020) - s01e02 - Episode Title.ext` |
+| `{kodi}` | `Series (2020)/Season 01/Series (2020) S01E02.ext` |
+| `{emby}` | `Series (2020)/Season 1/Series - S01E02 - Episode Title.ext` |
+| `{jellyfin}` | `Series (2020)/Season 01/Series (2020) S01E02 Episode Title.ext` |
+
+With `.id`, only the series folder changes:
+
+| Template | Series folder |
+| --- | --- |
+| `{plex.id}` | `Series (2020) {tmdb-123}` |
+| `{kodi.id}` | `Series (2020) {tmdb=123}` |
+| `{emby.id}` | `Series (2020) [tmdbid=123]` |
+| `{jellyfin.id}` | `Series (2020) [tmdbid-123]` |
+
+- **Rename** only uses the filename and never creates folders. For TV, the ID is
+  only on the series folder, so Rename never writes it: use Organize.
+- The configured library folder takes the place of FileBot's `Movies` or
+  `TV Shows` root folder.
+- An unknown year or episode title is left out. A missing season number, episode
+  number or ID is an error. Specials go in `Season 00`, or `Season 0`
+  with `{emby}`, whatever the specials folder in **Settings → Library** is.
+- A file with episodes 1 to 3 is numbered `S01E01-E03`. Kodi reads such ranges
+  from version 22 on.
+- Kodi reads IDs from version 21 on, if its scraper supports them.
+- Text, bindings and methods around a helper only change the filename:
+  `{plex}{" - $vf"}` gives `Dune (2021)/Dune (2021) - 1080p.ext`. The helper
+  chooses the folders even in an unused branch of a condition, so a template can
+  only use one.
+
+The layouts follow each server's own naming guides:
+Plex ([movies](https://support.plex.tv/articles/naming-and-organizing-your-movie-media-files/),
+[TV](https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/)),
+Kodi ([movies](https://kodi.wiki/view/Naming_video_files/Movies),
+[TV](https://kodi.wiki/view/Naming_video_files/Episodes)),
+Emby ([movies](https://emby.media/support/articles/Movie-Naming.html),
+[TV](https://emby.media/support/articles/TV-Naming.html)) and
+Jellyfin ([movies](https://jellyfin.org/docs/general/server/media/movies/),
+[TV](https://jellyfin.org/docs/general/server/media/shows/)).
+
 ## Specials
 
 TV specials are TMDB's season 0. They are matched, imported, paired, named with

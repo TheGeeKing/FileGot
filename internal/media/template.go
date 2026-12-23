@@ -40,6 +40,7 @@ type templateData struct {
 	Chapters     map[string]string
 	Image        map[string]string
 	Menu         map[string]string
+	Candidate    Candidate // for the media center helpers
 }
 
 type AdvancedTemplateParameterType uint8
@@ -95,6 +96,8 @@ type fileBotBinding struct {
 	field    string
 	key      string
 	metadata bool
+	// mediaCenter marks a helper such as plex or plex.id.
+	mediaCenter bool
 }
 
 var fileBotBindings = map[Kind][]fileBotBinding{
@@ -638,7 +641,7 @@ var fileBotMethods = []fileBotMethod{
 var romanNumber = regexp.MustCompile(`\b(?:1[0-2]|[1-9])\b`)
 
 var fileBotFunctions = func() template.FuncMap {
-	functions := template.FuncMap{"required": required, "text": text, "property": property, "at": at}
+	functions := template.FuncMap{"required": required, "text": text, "property": property, "at": at, "mediaCenter": mediaCenterName}
 	for _, method := range fileBotMethods {
 		functions[method.Name] = method.function
 	}
@@ -721,13 +724,35 @@ func AdvancedTemplateCompletions(kind Kind, pattern string, cursor int) []Advanc
 			base,
 		)
 	}
-	return advancedCompletions(
-		fileBotMethodSyntax(receiverType),
+	return advancedMemberCompletions(
+		kind,
+		receiverType,
 		string(expression[dot+1:]),
 		start+1+dot+1,
 		advancedIdentifierEnd(runes, cursor),
 		base,
 	)
+}
+
+// advancedMemberCompletions lists what can follow the dot after receiver: its
+// methods, and first the id of a media center helper.
+func advancedMemberCompletions(
+	kind Kind,
+	receiverType, prefix string,
+	start, end int,
+	receiver string,
+) []AdvancedTemplateCompletion {
+	methods := advancedCompletions(fileBotMethodSyntax(receiverType), prefix, start, end, receiver)
+	helper, ok := fileBotBindingByName(kind, receiver+mediaCenterIDSuffix)
+	if !ok || !strings.HasPrefix("id", prefix) {
+		return methods
+	}
+	return append([]AdvancedTemplateCompletion{{
+		AdvancedTemplateSyntax: helper.AdvancedTemplateSyntax,
+		InsertText:             "id",
+		ReplaceStart:           start,
+		ReplaceEnd:             end,
+	}}, methods...)
 }
 
 func rawMediaInfoKind(field, binding string) string {
@@ -848,8 +873,9 @@ func advancedInterpolationCompletions(kind Kind, pattern []rune, start, cursor i
 		if err != nil {
 			continue
 		}
-		completions := advancedCompletions(
-			fileBotMethodSyntax(receiverType),
+		completions := advancedMemberCompletions(
+			kind,
+			receiverType,
 			string(expression[dot+1:]),
 			dollar+1+dot+1,
 			advancedIdentifierEnd(pattern, cursor),
@@ -1194,6 +1220,9 @@ func parseAdvanced(kind Kind, pattern string) (*template.Template, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s template: %w", kind, err)
 	}
+	if _, err := usedMediaCenter(compiled); err != nil {
+		return nil, fmt.Errorf("%s template: %w", kind, err)
+	}
 	parsed, err := template.New("filename").Funcs(fileBotFunctions).Option("missingkey=error").Parse(compiled)
 	if err != nil {
 		return nil, fmt.Errorf("%s template: %w", kind, err)
@@ -1521,6 +1550,9 @@ func compileFileBotNode(kind Kind, node ast.Expr) (string, string, string, strin
 		if binding.key != "" {
 			pipeline = " | property " + strconv.Quote(binding.key)
 		}
+		if binding.mediaCenter {
+			pipeline = mediaCenterPipeline(binding.Name)
+		}
 		return binding.field, current.Name, pipeline, binding.ReturnType, false, nil
 	case *ast.IndexExpr:
 		field, binding, pipeline, receiverType, allowsMissing, err := compileFileBotNode(kind, current.X)
@@ -1547,6 +1579,9 @@ func compileFileBotNode(kind Kind, node ast.Expr) (string, string, string, strin
 		}
 		return field, binding, pipeline + " | at " + index.Value, "Map", allowsMissing, nil
 	case *ast.SelectorExpr:
+		if helper, ok := mediaCenterWithID(kind, current); ok {
+			return helper.field, helper.Name, mediaCenterPipeline(helper.Name), helper.ReturnType, false, nil
+		}
 		field, binding, pipeline, receiverType, allowsMissing, err := compileFileBotNode(kind, current.X)
 		if err != nil {
 			return "", "", "", "", false, err
@@ -1613,7 +1648,12 @@ func compileFileBotCondition(kind Kind, node ast.Expr) (string, error) {
 	switch current := node.(type) {
 	case *ast.ParenExpr:
 		return compileFileBotCondition(kind, current.X)
-	case *ast.Ident, *ast.CallExpr:
+	case *ast.Ident, *ast.CallExpr, *ast.SelectorExpr:
+		if selector, ok := current.(*ast.SelectorExpr); ok {
+			if _, ok := mediaCenterWithID(kind, selector); !ok {
+				return "", fmt.Errorf("unsupported condition")
+			}
+		}
 		field, _, pipeline, _, _, err := compileFileBotNode(kind, current)
 		if err != nil {
 			return "", err
@@ -1833,6 +1873,14 @@ func interpolationExpression(value string, start int) (string, int, error) {
 	if end == start {
 		return "", 0, fmt.Errorf("invalid interpolation")
 	}
+	// $plex.id is one helper, not the text .id after $plex.
+	if _, ok := fileBotBindingByName(Movie, value[start:end]+mediaCenterIDSuffix); ok {
+		after := end + len(mediaCenterIDSuffix)
+		if strings.HasPrefix(value[end:], mediaCenterIDSuffix) &&
+			(after == len(value) || !isIdentifierPart(value[after])) {
+			end = after
+		}
+	}
 	end = interpolationExpressionEnd(value, end)
 	return value[start:end], end, nil
 }
@@ -1961,7 +2009,7 @@ func namingData(candidate Candidate, technical mediainfo.Metadata) templateData 
 		TMDBID: number(candidate.ID), PrimaryTitle: candidate.OriginalTitle,
 		Technical: technical.Bindings, Media: technical.Media, Video: technical.Video,
 		Audio: technical.Audio, Text: technical.Text, Chapters: technical.Chapters,
-		Image: technical.Image, Menu: technical.Menu,
+		Image: technical.Image, Menu: technical.Menu, Candidate: candidate,
 	}
 	data.NameYear = data.Name
 	if data.Year != "" {

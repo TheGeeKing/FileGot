@@ -32,8 +32,12 @@ _Avoid_: Absolute output order
 The folder, configured separately for movies and for TV, that holds organized media of that type.
 
 **Organize**:
-Moving matched files into their library root's fixed folder layout. Rename never moves a file out of its directory.
+Moving matched files into their library root, in the fixed folder layout or that of a media center helper. Rename never moves a file out of its directory.
 _Avoid_: Move mode, sort
+
+**Media center helper**:
+A naming value, such as `{plex}` or `{plex.id}`, that gives a file the name a media server expects, and gives Organize the folders to match.
+_Avoid_: Media server preset, path template
 
 **Technical binding**:
 A naming value derived from the structure or encoded streams of a local media file rather than from an external title provider.
