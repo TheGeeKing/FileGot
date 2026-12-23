@@ -378,6 +378,10 @@ func resolutionClass(video map[string]string) int {
 	if long > 0 && short > long && !landscape {
 		long, short = short, long
 	}
+	// No film is this wide: 32:9 screens and untagged side-by-side 3D are.
+	if long*10 > short*28 {
+		long = 0
+	}
 	for _, standard := range []struct{ width, height int }{
 		{7680, 4320}, {3840, 2160}, {2560, 1440}, {1920, 1080},
 		{1280, 720}, {1024, 576}, {854, 480},
