@@ -863,7 +863,11 @@ func (application *Application) addPathsNow(paths []string) {
 		application.files = append(application.files, file)
 		added++
 	}
-	application.setStatus(fmt.Sprintf("Added %d video file(s).", added))
+	status := fmt.Sprintf("Added %d video file(s).", added)
+	if listed := len(discovered) - added; listed > 0 {
+		status += fmt.Sprintf(" %d already in the list.", listed)
+	}
+	application.setStatus(status)
 	application.reconcileExpectedEpisodes()
 	application.refresh()
 

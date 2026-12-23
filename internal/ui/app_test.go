@@ -1866,6 +1866,9 @@ func TestAddingAFolderThenItsLinkAddsNothing(t *testing.T) {
 	if len(application.files) != 1 || application.files[0].Path != movie {
 		t.Fatalf("files = %#v, want only %s", application.files, movie)
 	}
+	if want := "Added 0 video file(s). 1 already in the list."; application.status.Text != want {
+		t.Errorf("status = %q, want %q", application.status.Text, want)
+	}
 }
 
 func TestReviewedChoiceSurvivesManualAndAutomaticMatching(t *testing.T) {
