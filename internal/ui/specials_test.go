@@ -278,3 +278,59 @@ func TestUnknownNumberIsNotEpisodeZero(t *testing.T) {
 		})
 	}
 }
+
+func TestSeasonsDoNotMixWhenPairingByTitleOrNumber(t *testing.T) {
+	unaired := tmdb.Episode{Name: "Unaired Pilot", SeasonNumber: 0, EpisodeNumber: 1}
+	for _, test := range []struct {
+		path     string
+		episodes []tmdb.Episode
+		want     string
+	}{
+		{"Lost.S00E09.Making.of.the.Pilot.mkv", []tmdb.Episode{pilot}, ""},
+		{filepath.Join("Lost", "Specials", "E09 - Making of the Pilot.mkv"), []tmdb.Episode{pilot}, ""},
+		{"Lost - Special 9 - Making of the Pilot.mkv", []tmdb.Episode{pilot}, ""},
+		{"Lost.S01E05.Unaired.Pilot.mkv", []tmdb.Episode{unaired}, ""},
+		{filepath.Join("Lost", "Season 1", "01 - Something.mkv"), []tmdb.Episode{journey}, ""},
+		// Other sources list such episodes in a regular season.
+		{filepath.Join("Lost", "Season 1", "Unaired Pilot.mkv"), []tmdb.Episode{unaired}, "Lost - S00E01 - Unaired Pilot.mkv"},
+		{"Lost.S01E00.Unaired.Pilot.mkv", []tmdb.Episode{unaired}, "Lost - S00E01 - Unaired Pilot.mkv"},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			application := newTestApplication(t)
+			application.files = []media.File{localFile(test.path)}
+
+			importTestEpisodes(t, application, 42, "Lost", test.episodes...)
+
+			if got := application.files[0].Proposed; got != test.want {
+				t.Fatalf("proposed %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestImportPairsNamedSpecialsByTitle(t *testing.T) {
+	for _, name := range []string{"Christmas Special 2.mkv", "Doctor Who - Christmas Special 2.mkv"} {
+		application := newTestApplication(t)
+		application.files = []media.File{localFile("Doctor Who", "Specials", name)}
+
+		importTestEpisodes(t, application, 42, "Doctor Who",
+			tmdb.Episode{Name: "Tardisodes", SeasonNumber: 0, EpisodeNumber: 2},
+			tmdb.Episode{Name: "Christmas Special 2", SeasonNumber: 0, EpisodeNumber: 5},
+		)
+
+		if got := application.files[0].Proposed; got != "Doctor Who - S00E05 - Christmas Special 2.mkv" {
+			t.Errorf("%s: proposed %q", name, got)
+		}
+	}
+}
+
+func TestImportPairsAShowTitleThatEndsInSpecials(t *testing.T) {
+	application := newTestApplication(t)
+	application.files = []media.File{localFile("Beat Holiday Specials S00E01.mkv")}
+
+	importTestEpisodes(t, application, 42, "Beat Holiday Specials", journey)
+
+	if !application.files[0].IsEpisodePairing() {
+		t.Fatal("the file was not paired")
+	}
+}

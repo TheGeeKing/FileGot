@@ -1027,6 +1027,7 @@ func (application *Application) reconcileExpectedEpisodes() {
 		expectedIndex := -1
 		for index, expected := range application.files {
 			if !expected.IsExpectedEpisode() || expected.Candidate.Episode != episode ||
+				expected.Candidate.Season == 0 && media.InRegularSeasonFolder(local.Path) ||
 				neverPairs(local, expected) {
 				continue
 			}
