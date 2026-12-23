@@ -163,6 +163,9 @@ With `.id`, only the series folder changes:
   with `{emby}`, whatever the specials folder in **Settings → Library** is.
 - A file with episodes 1 to 3 is numbered `S01E01-E03`. Kodi reads such ranges
   from version 22 on.
+- For a TVmaze match, `.id` writes the TVmaze ID, as in `{tvmaze-169}`. FileGot
+  reads it back, but the servers' guides only list IDs of other providers: select
+  TMDB for an ID that the server can use.
 - Kodi reads IDs from version 21 on, if its scraper supports them.
 - Text, bindings and methods around a helper only change the filename:
   `{plex}{" - $vf"}` gives `Dune (2021)/Dune (2021) - 1080p.ext`. The helper
