@@ -46,6 +46,9 @@ type Application struct {
 	app            fyne.App
 	window         fyne.Window
 	settings       *settings.Store
+	profiles       *settings.Profiles
+	filesProfile   string
+	filesSettings  settings.Settings
 	renamer        *rename.Manager
 	metadataWriter *metadata.Writer
 	updates        *update.Client
@@ -125,10 +128,16 @@ func (application *Application) Run() {
 }
 
 func (application *Application) offerRecovery() {
+	application.offerRecoveryThen(func() {})
+}
+
+// offerRecoveryThen calls next once the user has answered.
+func (application *Application) offerRecoveryThen(next func()) {
 	dialog.ShowConfirm(
 		"Interrupted rename",
 		"FileGot found an interrupted rename operation. Put the files back as they were before it started?",
 		func(recover bool) {
+			defer next()
 			if !recover {
 				return
 			}
@@ -235,16 +244,13 @@ func (application *Application) build() {
 	application.organizeButton = widget.NewButtonWithIcon("Organize", theme.FolderIcon(), application.confirmOrganize)
 	application.metadataButton = widget.NewButtonWithIcon("Write Metadata", theme.DocumentSaveIcon(), application.writeMetadata)
 	application.historyButton = widget.NewButtonWithIcon("History", theme.HistoryIcon(), application.showHistory)
-	showSettings := func() {
-		ShowSettings(application.app, application.settings, application.refreshNames)
-	}
 	application.window.SetMainMenu(fyne.NewMainMenu(
 		fyne.NewMenu(
 			"File",
 			fyne.NewMenuItemWithIcon("Add File", theme.FileIcon(), application.addFile),
 			fyne.NewMenuItemWithIcon("Add Folder", theme.FolderOpenIcon(), application.addFolder),
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItemWithIcon("Settings", theme.SettingsIcon(), showSettings),
+			fyne.NewMenuItemWithIcon("Settings", theme.SettingsIcon(), func() { application.openSettings(false) }),
 		),
 		fyne.NewMenu(
 			"Help",
@@ -327,6 +333,11 @@ func (application *Application) runQueued() {
 
 // refreshNames applies saved settings to the proposed names.
 func (application *Application) refreshNames() {
+	application.refreshNamesThen("Settings saved.")
+}
+
+// refreshNamesThen shows status once the names are up to date.
+func (application *Application) refreshNamesThen(status string) {
 	application.whenIdle(func() {
 		application.busy = true
 		application.setStatus("Refreshing names…")
@@ -341,7 +352,7 @@ func (application *Application) refreshNames() {
 					application.updateButtons()
 					return
 				}
-				application.setStatus("Settings saved.")
+				application.setStatus(status)
 				application.refresh()
 			})
 		})
@@ -865,6 +876,9 @@ func (application *Application) addPathsNow(paths []string) {
 		return
 	}
 
+	if !slices.ContainsFunc(application.files, hasMatch) {
+		application.filesFollow(application.activeProfile(), options)
+	}
 	existing := application.folders.NewPathSet()
 	for _, file := range application.files {
 		if file.Path != "" {
@@ -1616,6 +1630,7 @@ func (application *Application) startMatch() {
 		return
 	}
 
+	profile := application.activeProfile()
 	ctx, cancel := context.WithCancel(context.Background())
 	application.cancel = cancel
 	application.busy = true
@@ -1639,6 +1654,13 @@ func (application *Application) startMatch() {
 					application.clearSelection()
 				}
 				application.files = results
+				// Match leaves imported episodes as they are, and a reviewed match
+				// that it could not refresh, with a message.
+				if !slices.ContainsFunc(results, func(file media.File) bool {
+					return file.Imported || file.Reviewed.ID != 0 && file.Message != ""
+				}) {
+					application.filesFollow(profile, options)
+				}
 				application.setStatus(matchSummary(results))
 			}
 			application.refresh()
@@ -2118,6 +2140,9 @@ func (application *Application) confirmRename() {
 		application.offerRecovery()
 		return
 	}
+	if application.profileChanged() {
+		return
+	}
 	count := application.renameCandidateCount()
 	apply := func() { application.applyRename() }
 	if application.settings.Load().ConfirmRename {
@@ -2426,7 +2451,7 @@ func (application *Application) metadataFiles() []media.File {
 
 func (application *Application) writeMetadata() {
 	files := application.metadataFiles()
-	if application.busy || len(files) == 0 {
+	if application.busy || len(files) == 0 || application.profileChanged() {
 		return
 	}
 	fields := application.embeddedMetadataFields()
@@ -2559,6 +2584,7 @@ func (application *Application) refreshProposedNames() error {
 			files[index].Message = ""
 		}
 	}
+	application.markMetadataPending(files)
 	application.files = files
 	return nil
 }
@@ -2581,7 +2607,7 @@ func (application *Application) canRename() bool {
 	if application.busy {
 		return false
 	}
-	return application.renameCandidateCount() > 0
+	return application.renameCandidateCount() > 0 || application.profileOutdated()
 }
 
 func (application *Application) renameCandidateCount() int {

@@ -47,6 +47,10 @@ The folder, configured separately for movies and for TV, that holds organized me
 Moving matched files into their library root, in the fixed folder layout or that of a media center helper. Rename never moves a file out of its directory.
 _Avoid_: Move mode, sort
 
+**Settings profile**:
+A named copy of every setting except credentials. Exactly one is active. Credentials and rename history are shared by all of them.
+_Avoid_: Naming preset (only the naming settings), account
+
 **Media center helper**:
 A naming value, such as `{plex}` or `{plex.id}`, that gives a file the name a media server expects, and gives Organize the folders to match.
 _Avoid_: Media server preset, path template

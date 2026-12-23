@@ -107,6 +107,43 @@ Patterns name files, not folders: `/` and `\` are only allowed inside `{…}`, a
 a quoted string there cannot contain a `..` folder. A preset holds no
 credentials or other settings.
 
+## Settings profiles
+
+**Settings → Profiles** keeps several named sets of settings, such as one per
+library or computer. Your existing settings are the first profile, `Default`. A
+new profile starts as a copy of the saved settings and becomes active. Use
+**Switch** to change to another one.
+
+- Every setting belongs to its profile except the TMDB token, which all profiles
+  share. The rename history and interrupted-rename recovery are shared too.
+- Switching keeps your matches and imported episodes and renames them with the
+  new profile's patterns. If the profile has another TV provider or language, or
+  differs in **Prefer original titles**, FileGot asks first and then matches the
+  files again; choices made in **Review** and imported episodes are lost. It does
+  not switch if the files cannot be matched again, such as without a TMDB token.
+- If another FileGot window switches the profile, this one updates its names, or
+  offers to match again, before it renames, organizes, or writes metadata.
+- Switching is refused during an operation or while a dialog is open in the main
+  window.
+- The active profile cannot be deleted.
+
+**Export** writes one profile to a JSON file, which never contains the TMDB
+token. **Import** adds the profile without switching to it. It refuses a file
+with another `schema_version`, or with missing, unknown, or invalid settings
+(including the patterns of the naming mode that is not in use, and patterns with
+folders), and changes nothing in that case.
+
+Library folders are exported as they are. An import clears a folder path that
+belongs to another operating system and reports one that does not exist here or
+is on a network share, without contacting the server. If
+the profile names a custom MediaInfo program, which FileGot would run, the import
+shows its full path and uses it only if you accept. One that is missing, or at a
+network address such as `\\server\share`, is never used; a mapped drive counts as
+a drive of this computer.
+
+Profiles are stored in `FileGot/profiles.json` in your user configuration
+folder; the active one stays in the application preferences.
+
 ## Libraries
 
 **Organize** moves matched files into the folders set in **Settings → Library**,

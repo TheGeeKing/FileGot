@@ -27,10 +27,11 @@ not use a parent or sub-issue hierarchy.
 | [#13](https://github.com/TheGeeKing/FileGot/issues/13) | Visual naming editor | Compose advanced templates with Scratch-like blocks | #12 | Blocked |
 | [#14](https://github.com/TheGeeKing/FileGot/issues/14) | Expected TV episodes | Import episode names and pair them with local video files | — | Ready |
 | [#27](https://github.com/TheGeeKing/FileGot/issues/27) | Media center layouts | Name and organize files for Plex, Kodi, Emby, and Jellyfin | #2 | Ready |
+| [#34](https://github.com/TheGeeKing/FileGot/issues/34) | Settings profiles | Switch, export, and import named sets of settings | — | Ready |
 
 ## Dependency order
 
-- Start independently with #1, #2, #8, #9, #12, or #14.
+- Start independently with #1, #2, #8, #9, #12, #14, or #34.
 - After #2, work on #3, #4, #7, or #27.
 - After #4, work on #5; #6 remains on standby until explicitly activated.
 - After #9, work on #10 or #11.
@@ -67,6 +68,11 @@ the selected next issue into the ready queue.
 - One exception, decided after #9 was written, overrides its rule against
   translating IDs: an ID in a file's path may find the show at the selected
   provider through a shared IMDb or TheTVDB ID, else the title is searched.
+- The active settings profile stays in the application preferences, so every
+  front end reads the same settings. Profiles copy settings by preference key.
+- Credentials are shared by all settings profiles and never exported. Every
+  setting is listed as one or the other; an unlisted one is kept out of exports.
+- Rename history and recovery are shared by all settings profiles.
 - Existing simple naming patterns remain the default. Advanced templates are
   constrained `text/template` expressions with no I/O or arbitrary code.
 - Media center helpers have fixed layouts. They choose folders for Organize

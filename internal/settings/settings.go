@@ -176,12 +176,17 @@ func configuredSpecialsFolder(value string) string {
 }
 
 func (store *Store) Validate(value Settings) error {
-	if !value.TVProvider.Known() {
-		return fmt.Errorf("unsupported TV provider %q", value.TVProvider.Key())
-	}
 	// Without a token, TVmaze still matches series; only movies fail.
 	if value.TVProvider == media.ProviderTMDB && strings.TrimSpace(value.TMDBToken) == "" {
 		return fmt.Errorf("TMDB Read Access Token is required")
+	}
+	return validateValues(value)
+}
+
+// validateValues checks everything but the credentials.
+func validateValues(value Settings) error {
+	if !value.TVProvider.Known() {
+		return fmt.Errorf("unsupported TV provider %q", value.TVProvider.Key())
 	}
 	if !languagePattern.MatchString(value.Language) {
 		return fmt.Errorf("language must be an IETF locale such as en-US")
@@ -214,6 +219,12 @@ func (store *Store) Save(value Settings) error {
 	if err := store.Validate(value); err != nil {
 		return err
 	}
+	store.write(value)
+	return nil
+}
+
+// write stores the settings without validating them.
+func (store *Store) write(value Settings) {
 	prefs := store.preferences
 	prefs.SetString("tmdb.token", strings.TrimSpace(value.TMDBToken))
 	prefs.SetString("tmdb.language", value.Language)
@@ -251,7 +262,6 @@ func (store *Store) Save(value Settings) error {
 	prefs.SetBool("behavior.embedded_metadata.actors", fields.Actors)
 	prefs.SetBool("behavior.embedded_metadata.tmdb_id", fields.TMDBID)
 	prefs.SetBool("behavior.embedded_metadata.series_info", fields.SeriesInfo)
-	return nil
 }
 
 // The update state below is written on its own: Save refuses everything while

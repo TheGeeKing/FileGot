@@ -61,7 +61,7 @@ func (application *Application) canOrganize() bool {
 	}
 	operations, _, err := application.organizeOperations()
 	// An error leaves the action available, so that it can be reported.
-	return err != nil || len(operations) > 0
+	return err != nil || len(operations) > 0 || application.profileOutdated()
 }
 
 // confirmOrganize shows every destination before anything moves, whether or not
@@ -72,6 +72,9 @@ func (application *Application) confirmOrganize() {
 	}
 	if application.renamer.HasPendingRecovery() {
 		application.offerRecovery()
+		return
+	}
+	if application.profileChanged() {
 		return
 	}
 	operations, skipped, err := application.organizeOperations()
