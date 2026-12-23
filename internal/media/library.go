@@ -23,15 +23,20 @@ func LibraryFolders(candidate Candidate) ([]string, error) {
 // libraryTitle is the sanitized "Title (Year)" of a movie or series, followed
 // by suffix.
 func libraryTitle(candidate Candidate, suffix string) (string, error) {
+	if Sanitize(candidate.Title, 0) == "" {
+		return "", fmt.Errorf("no usable folder name for title %q", candidate.Title)
+	}
+	return Sanitize(titleWithYear(candidate)+suffix, 240), nil
+}
+
+// titleWithYear is "Title (Year)", still to be sanitized with what follows it:
+// "Inc." only loses its dot at the end of a name. The title alone is shortened,
+// so that a long one does not lose the rest.
+func titleWithYear(candidate Candidate) string {
 	year := candidate.Year
 	if candidate.Kind == Episode {
 		year = candidate.SeriesYear
 	}
-	if Sanitize(candidate.Title, 0) == "" {
-		return "", fmt.Errorf("no usable folder name for title %q", candidate.Title)
-	}
-	// Shorten the title alone so that a long one does not lose the year, but
-	// sanitize both together: "Inc." only loses its dot at the end of a name.
 	name := candidate.Title
 	if runes := []rune(name); len(runes) > 200 {
 		name = string(runes[:200])
@@ -39,5 +44,5 @@ func libraryTitle(candidate Candidate, suffix string) (string, error) {
 	if year != 0 {
 		name = fmt.Sprintf("%s (%d)", name, year)
 	}
-	return Sanitize(name+suffix, 240), nil
+	return name
 }

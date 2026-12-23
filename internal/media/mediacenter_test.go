@@ -124,6 +124,24 @@ func TestMediaCenterSanitizesEverySegment(t *testing.T) {
 		"a .. b/Season 01/a .. b - s01e01 - .. c.mkv")
 }
 
+// Only a name that ends or starts with the title may need changes to it.
+func TestMediaCenterKeepsSeriesTitleInsideTheFilename(t *testing.T) {
+	swat := Candidate{Kind: Episode, Title: "S.W.A.T.", SeriesYear: 2017, Season: 1, Episode: 2, EpisodeTitle: "Pilot"}
+	assertLayout(t, "{emby}", swat, "S.W.A.T. (2017)/Season 1/S.W.A.T. - S01E02 - Pilot.mkv")
+	swat.SeriesYear = 0
+	assertLayout(t, "{kodi}", swat, "S.W.A.T/Season 01/S.W.A.T. S01E02.mkv")
+	assertLayout(t, "{emby}", Candidate{Kind: Episode, Title: "Con", SeriesYear: 2020, Season: 1, Episode: 2},
+		"Con (2020)/Season 1/Con - S01E02.mkv")
+}
+
+func TestMediaCenterLeavesOutUnusableEpisodeTitle(t *testing.T) {
+	for _, title := range []string{"?", "???", "...", " "} {
+		episode := Candidate{Kind: Episode, Title: "Show", Season: 1, Episode: 2, EpisodeTitle: title}
+		assertLayout(t, "{plex}", episode, "Show/Season 01/Show - s01e02.mkv")
+		assertLayout(t, "{emby}", episode, "Show/Season 1/Show - S01E02.mkv")
+	}
+}
+
 func TestMediaCenterKeepsYearAndIDOfLongTitle(t *testing.T) {
 	long := strings.Repeat("a", 400)
 	name := strings.Repeat("a", 200) + " (1999) {tmdb-1234567}"

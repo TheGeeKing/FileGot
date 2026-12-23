@@ -72,6 +72,11 @@ func init() {
 	}
 }
 
+// idTag names the provider that the ID comes from, never another one.
+func (center mediaCenter) idTag(provider IDSource, id int) string {
+	return fmt.Sprintf(center.tag, provider, id)
+}
+
 // mediaCenterLayout returns the folders below the library root, outermost
 // first, and the filename without extension that helper gives to candidate.
 func mediaCenterLayout(helper string, candidate Candidate) (folders []string, name string, err error) {
@@ -87,8 +92,8 @@ func mediaCenterLayout(helper string, candidate Candidate) (folders []string, na
 		if candidate.ID <= 0 {
 			return nil, "", fmt.Errorf("provider ID is required for %s", helper)
 		}
-		// The tag names the provider of the ID: TMDB is the only one so far.
-		tag = " " + fmt.Sprintf(center.tag, TMDB, candidate.ID)
+		// TMDB is the only provider of candidates so far.
+		tag = " " + center.idTag(TMDB, candidate.ID)
 	}
 	folder, err := libraryTitle(candidate, tag)
 	if err != nil {
@@ -107,16 +112,13 @@ func mediaCenterLayout(helper string, candidate Candidate) (folders []string, na
 	if center.plainSeries {
 		series.SeriesYear = 0
 	}
-	title, err := libraryTitle(series, "")
-	if err != nil {
-		return nil, "", err
-	}
 	number := fmt.Sprintf("S%02dE%s", candidate.Season, episodeNumbers(candidate))
 	if center.lowerNumber {
 		number = strings.ToLower(number)
 	}
-	name = title + center.beforeNumber + number
-	if candidate.EpisodeTitle != "" && center.beforeTitle != "" {
+	// The caller sanitizes the name as a whole.
+	name = titleWithYear(series) + center.beforeNumber + number
+	if Sanitize(candidate.EpisodeTitle, 0) != "" && center.beforeTitle != "" {
 		name += center.beforeTitle + candidate.EpisodeTitle
 	}
 	return []string{folder, fmt.Sprintf("Season %0*d", center.seasonDigits, candidate.Season)}, name, nil
