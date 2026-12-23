@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -901,4 +902,46 @@ func TestUnwrittenResultIsAFailure(t *testing.T) {
 			t.Errorf("%v exited with %d: %s", args, code, &f.stderr)
 		}
 	}
+}
+
+func TestOrganizeUsesTheChosenSpecialsFolder(t *testing.T) {
+	f := newFixture(t)
+	f.preferences["library.tv"], f.preferences["library.specials_folder"] = f.shows, "Specials"
+	f.intercept = func(writer http.ResponseWriter, request *http.Request) bool {
+		if request.URL.Path != "/tv/2/season/0" {
+			return false
+		}
+		_, _ = io.WriteString(writer, `{"episodes":[{"id":4,"name":"Extra","season_number":0,"episode_number":1}]}`)
+		return true
+	}
+	f.succeed("organize", "--apply", f.file("Show.S00E01.mkv"))
+	f.assertContent(filepath.Join(f.shows, "Show (2020)", "Specials", "Show - S00E01 - Extra.mkv"), "Show.S00E01.mkv")
+}
+
+func TestUnreadableSubfolderIsSkippedWithANote(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("cannot make a folder unreadable here")
+	}
+	f := newFixture(t)
+	f.file("Dune.2021.mkv")
+	closed := filepath.Join(f.media, "closed")
+	if err := os.Mkdir(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.succeed("rename", "--json", f.media)
+	if len(f.report().Files) != 1 || !strings.Contains(f.stderr.String(), closed) {
+		t.Fatalf("stdout = %s, stderr = %s", &f.stdout, &f.stderr)
+	}
+}
+
+func TestUnreadablePathBlocksEverything(t *testing.T) {
+	f := newFixture(t)
+	f.file("Dune.2021.mkv")
+	f.configure()
+	before := f.tree()
+	missing := filepath.Join(f.media, "missing.mkv")
+	if code := f.run("rename", "--apply", "--json", f.media, missing); code != 1 || !strings.Contains(f.report().Error, missing) {
+		t.Fatalf("code = %d, stdout = %s", code, &f.stdout)
+	}
+	f.assertUnchanged(before)
 }

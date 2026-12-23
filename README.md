@@ -89,7 +89,27 @@ is. **Rename** never moves a file out of its folder.
 ```text
 Movies/Movie Title (Year)/Movie Title (Year).ext
 TV/Series Title (Year)/Season 01/Series Title - S01E02 - Episode Title.ext
+TV/Series Title (Year)/Season 00/Series Title - S00E01 - Special Title.ext
 ```
+
+## Specials
+
+TV specials are TMDB's season 0. They are matched, imported, paired, named with
+the episode pattern, and reverted like any other episode. **Organize**
+puts them in `Season 00`, or in `Season 0` or `Specials` if you choose so in
+**Settings → Library**. FileGot recognizes:
+
+- `S00E01` and `0x01`
+- a numbered label set apart from the show title, such as
+  `Show - Special 1 - Title`, `Show Special 01`, or `Show.Specials.E03`
+- `E03`, `03`, or `Special 1` in a `Specials`, `Show - Specials`, `Season 0`, or
+  `S00` folder
+
+A special without a number, such as `Specials/Title.mkv` or
+`Show - Special - Title.mkv`, goes to **Review**, where you enter its episode
+number or choose a movie instead. Import Show can also pair it by its exact title. Elsewhere, `Special` is
+read as part of the title, as in `Special Victims Unit` or `Today's Special 2`. A file that holds both
+specials and regular episodes is not supported.
 
 ## Command line
 
@@ -111,7 +131,9 @@ replaces the TMDB token for one run and is never saved.
 
 Only certain matches are used. One file that needs a review, has no match, is
 unsupported, conflicts with another file, or has no library folder to be organized
-into stops the whole operation. Match it in the window or leave it out.
+into stops the whole operation. Match it in the window or leave it out. So does a
+path that cannot be read, but a subfolder that cannot be read is only skipped,
+with a note on standard error.
 
 A file that already has the right name is not skipped if the settings ask for
 embedded metadata that it lacks, because an earlier run could not write it or a

@@ -27,6 +27,9 @@ func (session *session) process(ctx context.Context, paths []string, result *rep
 	}
 	files, err := media.DiscoverContext(ctx, paths, media.DiscoverOptions{
 		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden,
+		OnSkip: func(folder string, err error) {
+			session.note(fmt.Sprintf("skipped the subfolder %s, which could not be fully read: %v", folder, err))
+		},
 	})
 	if err != nil {
 		return cancelledOr(ctx, err)
