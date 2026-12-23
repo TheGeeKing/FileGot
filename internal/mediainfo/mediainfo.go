@@ -390,7 +390,7 @@ func resolutionClass(video map[string]string) int {
 		widthOnly     bool // A nearby height does not identify this standard.
 	}{
 		{7680, 4320, false}, {3840, 2160, false}, {2560, 1440, false}, {1920, 1080, false},
-		{1280, 720, false}, {1024, 576, false}, {854, 480, true},
+		{1600, 900, true}, {1280, 720, false}, {1024, 576, false}, {960, 540, true}, {854, 480, true},
 	} {
 		wide := long*100 >= standard.width*95
 		tall := short*100 >= standard.height*95 && !standard.widthOnly
