@@ -137,6 +137,37 @@ func TestRevertConflictChangesNothing(t *testing.T) {
 	}
 }
 
+func TestRevertNamesAMissingFolder(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "Shows")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(filepath.Join(root, "rename.json"))
+	applyFiles(t, manager, folder, "a.mkv")
+	problem := func() string {
+		t.Helper()
+		batch, err := manager.Inspect(batchesOf(t, manager)[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return batch.Files[0].Problem
+	}
+
+	if err := os.Remove(filepath.Join(folder, "new a.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := problem(), "the renamed file is missing"; got != want {
+		t.Errorf("problem without the file = %q, want %q", got, want)
+	}
+	if err := os.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := problem(), "the folder "+folder+" is not available"; got != want {
+		t.Errorf("problem without the folder = %q, want %q", got, want)
+	}
+}
+
 func TestSwappedNamesRevertTogether(t *testing.T) {
 	root := t.TempDir()
 	left, right := filepath.Join(root, "left.mkv"), filepath.Join(root, "right.mkv")

@@ -136,11 +136,14 @@ func bindings(metadata Metadata) map[string]string {
 	set("aco", audioCodecProfile(audio))
 	set("width", digits(video["Width"]))
 	set("height", digits(video["Height"]))
+	lines := resolutionClass(video)
 	if result["width"] != "" && result["height"] != "" {
 		result["resolution"] = result["width"] + "x" + result["height"]
-		result["vf"] = result["height"] + scan(video)
+		if lines > 0 {
+			result["vf"] = strconv.Itoa(lines) + scan(video)
+		}
 	}
-	if height, _ := strconv.Atoi(result["height"]); height >= 2160 {
+	if lines >= 2160 {
 		result["vk"] = "4K"
 	}
 	set("hpi", result["height"]+scan(video))
@@ -158,7 +161,7 @@ func bindings(metadata Metadata) map[string]string {
 	set("af", channelCount(audio["Channels"]))
 	set("channels", channelLayout(audio["Channels"]))
 	set("acf", audioChannelFormat(audio))
-	set("hd", definition(result["height"]))
+	set("hd", definition(lines))
 	if ratio, err := strconv.ParseFloat(video["DisplayAspectRatio"], 64); err == nil && ratio > 1.37 {
 		result["ws"] = "WS"
 	}
@@ -349,14 +352,66 @@ func audioChannelFormat(audio map[string]string) string {
 	return codec + channels
 }
 
-func definition(height string) string {
-	value, _ := strconv.Atoi(height)
+// resolutionClass returns the line count of the standard frame the video was
+// made for. Cropping black bars shortens one side only, so reaching either the
+// width or the height of a standard is enough, with 5% of slack for bars cropped
+// on both axes and for padding. Heights that fit no standard are kept as is, as
+// are cropped DVD sizes such as 720x304 or 720x464, which could come from 480p or 576p.
+func resolutionClass(video map[string]string) int {
+	long, _ := strconv.Atoi(digits(video["Width"]))
+	short, _ := strconv.Atoi(digits(video["Height"]))
+	if short == 0 {
+		return 0
+	}
+	// Full-size 3D packs two whole pictures in one frame: count only one. The
+	// shape tells it from half-size 3D, whose frame is no larger than usual.
+	switch layout := strings.ToLower(video["MultiView_Layout"]); {
+	case strings.HasPrefix(layout, "side by side") && long >= short*3:
+		long /= 2
+	case strings.HasPrefix(layout, "top-bottom") && long > 0 && long*3 < short*4:
+		short /= 2
+	}
+	// Portrait video is classified by its short side. Broadcast and disc formats
+	// can store a landscape picture taller than wide, as in 544x576 shown at 16:9.
+	ratio, err := strconv.ParseFloat(video["DisplayAspectRatio"], 64)
+	landscape := err == nil && ratio >= 1
+	if long > 0 && short > long && !landscape {
+		long, short = short, long
+	}
+	// No film is this wide: 32:9 screens and untagged side-by-side 3D are.
+	if long*10 > short*28 {
+		long = 0
+	}
+	if short == 486 { // Full NTSC frames carry six extra lines.
+		short = 480
+	}
+	for _, standard := range []struct {
+		width, height int
+		widthOnly     bool // A nearby height does not identify this standard.
+	}{
+		{7680, 4320, false}, {3840, 2160, false}, {2560, 1440, false}, {1920, 1080, false},
+		{1600, 900, true}, {1280, 720, false}, {1024, 576, false}, {960, 540, true}, {854, 480, true},
+	} {
+		wide := long*100 >= standard.width*95
+		tall := short*100 >= standard.height*95 && !standard.widthOnly
+		if !wide && !tall {
+			continue
+		}
+		if short*100 > standard.height*105 {
+			return short
+		}
+		return standard.height
+	}
+	return short
+}
+
+func definition(lines int) string {
 	switch {
-	case value >= 2160:
+	case lines >= 2160:
 		return "UHD"
-	case value >= 720:
+	case lines >= 720:
 		return "HD"
-	case value > 0:
+	case lines > 0:
 		return "SD"
 	default:
 		return ""

@@ -19,7 +19,7 @@ func failReading(t *testing.T, folders ...string) {
 	t.Cleanup(func() { walkDir = original })
 	walkDir = func(root string, visit fs.WalkDirFunc) error {
 		return original(root, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil || !slices.Contains(folders, path) {
+			if err != nil || !slices.Contains(folders, filepath.Clean(path)) {
 				return visit(path, entry, err)
 			}
 			if err := visit(path, entry, nil); err != nil {

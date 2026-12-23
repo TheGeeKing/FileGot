@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1835,6 +1837,37 @@ func TestFilesAddedDuringMatchAreKept(t *testing.T) {
 		if file.Message != "no TMDB results" {
 			t.Errorf("%s was not matched: %#v", file.Path, file)
 		}
+	}
+}
+
+func TestAddingAFolderThenItsLinkAddsNothing(t *testing.T) {
+	application := newTestApplication(t)
+	root := t.TempDir()
+	target, link := filepath.Join(root, "target"), filepath.Join(root, "link")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	movie := filepath.Join(target, "Movie.2024.mkv")
+	if err := os.WriteFile(movie, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if output, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+			t.Fatalf("create junction: %v: %s", err, output)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(link) })
+
+	application.addPaths([]string{target})
+	application.addPaths([]string{link})
+	application.tasks.Wait()
+	if len(application.files) != 1 || application.files[0].Path != movie {
+		t.Fatalf("files = %#v, want only %s", application.files, movie)
+	}
+	if want := "Added 0 video file(s). 1 already in the list."; application.status.Text != want {
+		t.Errorf("status = %q, want %q", application.status.Text, want)
 	}
 }
 

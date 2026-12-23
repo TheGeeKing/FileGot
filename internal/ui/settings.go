@@ -62,6 +62,26 @@ func namingReferenceRows(mode string, kind media.Kind) []namingSyntaxRow {
 	return rows
 }
 
+// namingExample is the name that options gives to candidate. It includes the
+// folders for Organize when a media center helper chooses them.
+func namingExample(
+	options settings.Settings,
+	path string,
+	candidate media.Candidate,
+	technical mediainfo.Metadata,
+) (string, error) {
+	name, err := options.FormatNameWithMetadata(path, candidate, technical)
+	if err != nil || options.NamingMode != settings.NamingAdvanced ||
+		!media.AdvancedTemplateUsesMediaCenter(candidate.Kind, namingTemplate(options, candidate.Kind)) {
+		return name, err
+	}
+	folders, err := options.LibraryFolders(candidate)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(append(folders, name)...), nil
+}
+
 func newNamingReferenceTable(rows func() []namingSyntaxRow) *widget.Table {
 	headers := [...]string{"Syntax", "Description", "Example", "Type"}
 	table := widget.NewTable(
@@ -301,11 +321,11 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 		}
 
 		technicalExample := media.ExampleTechnicalMetadata()
-		movieExample, movieErr := candidate.FormatNameWithMetadata("movie.mkv", media.Candidate{
+		movieExample, movieErr := namingExample(candidate, "movie.mkv", media.Candidate{
 			ID: 438631, Kind: media.Movie, Title: "Dune: Part Two",
 			OriginalTitle: "Dune: Part Two", Year: 2024,
 		}, technicalExample)
-		episodeExample, episodeErr := candidate.FormatNameWithMetadata("episode.mkv", media.Candidate{
+		episodeExample, episodeErr := namingExample(candidate, "episode.mkv", media.Candidate{
 			Provider: candidate.TVProvider, ID: 100088, Kind: media.Episode, Title: "The Last of Us",
 			OriginalTitle: "The Last of Us", SeriesYear: 2023,
 			Season: 1, Episode: 3, EpisodeTitle: "Long, Long Time",
@@ -508,7 +528,8 @@ func ShowSettings(app fyne.App, store *settings.Store, onSaved func()) {
 	libraryHelp := widget.NewLabel("Organize moves matched files into these folders, which must exist " +
 		"on the same drive as the files:\n" +
 		"Movies: Movie Title (Year)\\file\n" +
-		"TV: Series Title (Year)\\Season 01\\file")
+		"TV: Series Title (Year)\\Season 01\\file\n" +
+		"Advanced templates can choose other folders with {plex}, {kodi}, {emby} or {jellyfin}.")
 	libraryHelp.Wrapping = fyne.TextWrapWord
 	libraryTab := container.NewTabItem("Library", container.NewVBox(
 		widget.NewForm(
