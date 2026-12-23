@@ -131,9 +131,17 @@ func Parse(path string) Parsed {
 // E05, and takes the show from the folder.
 func parseLeadingEpisode(path, base string) (Parsed, bool) {
 	match := leadingMarkerPattern.FindStringSubmatch(base)
+	season, inSeason := parentSeason(path)
 	hints := ParentHints(path)
+	if match == nil || len(hints) == 0 && !inSeason {
+		return Parsed{}, false
+	}
+	var show Parsed // unknown above a season folder without a parent
+	if len(hints) > 0 {
+		show = hints[0]
+	}
 	// A number that starts the title of the folder is a title, as in 10x10.
-	if match == nil || len(hints) == 0 || startsWithWord(hints[0].Query, match[1]) {
+	if startsWithWord(show.Query, match[1]) {
 		return Parsed{}, false
 	}
 	if dashed := match[5] != ""; !dashed {
@@ -147,14 +155,13 @@ func parseLeadingEpisode(path, base string) (Parsed, bool) {
 		}
 	}
 
-	parsed := Parsed{Kind: Episode, Query: hints[0].Query, Year: hints[0].Year}
+	parsed := Parsed{Kind: Episode, Query: show.Query, Year: show.Year}
 	if match[4] == "" {
 		parsed.Season, parsed.Episode = atoi(match[2]), atoi(match[3])
 		return parsed, true
 	}
 
 	number := atoi(match[4])
-	season, inSeason := parentSeason(path)
 	several := multiEpisode{season: season, episodes: []int{number}}
 	parsed.MultiEpisode = several.continueFrom(base[len(match[1]):], false)
 	switch {
@@ -213,7 +220,7 @@ func IsSeasonFolder(folder string) bool {
 
 func ParentHints(path string) []Parsed {
 	parent := filepath.Dir(filepath.Clean(path))
-	// The specials of one season, as in Season 1/Specials, are a level deeper.
+	// Season 1/Specials and Specials/Season 1 are a level deeper.
 	if season, ok := parentSeason(path); ok && season == 0 && IsSeasonFolder(filepath.Dir(parent)) {
 		parent = filepath.Dir(parent)
 	}
@@ -238,12 +245,15 @@ func startsWithWord(title, word string) bool {
 }
 
 // parentSeason is the season of a file directly inside a season folder, 0 for
-// Specials.
+// Specials and for a season folder inside it.
 func parentSeason(path string) (int, bool) {
 	folder := trimAmbiguousTag(cleanTitle(filepath.Base(filepath.Dir(path))))
 	match := seasonFolderPattern.FindStringSubmatch(folder)
 	if match == nil {
 		return 0, false
+	}
+	if IsSpecialsFolder(filepath.Dir(filepath.Dir(path))) {
+		return 0, true
 	}
 	return atoi(match[1]), true
 }
