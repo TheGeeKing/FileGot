@@ -126,7 +126,8 @@ With `.id`, only the series folder changes:
 | `{emby.id}` | `Series (2020) [tmdbid=123]` |
 | `{jellyfin.id}` | `Series (2020) [tmdbid-123]` |
 
-- **Rename** only uses the filename and never creates folders.
+- **Rename** only uses the filename and never creates folders. For TV, the ID is
+  only on the series folder, so Rename never writes it: use Organize.
 - The configured library folder takes the place of FileBot's `Movies` or
   `TV Shows` root folder.
 - An unknown year or episode title is left out. A missing season number, episode
@@ -136,9 +137,9 @@ With `.id`, only the series folder changes:
   from version 22 on.
 - Kodi reads IDs from version 21 on, if its scraper supports them.
 - Text, bindings and methods around a helper only change the filename:
-  `{plex}{" - $vf"}` gives `Dune (2021)/Dune (2021) - 1080p.ext`. Inside quotes,
-  write `${plex.id}`. The helper chooses the folders even in an unused branch of
-  a condition, so a template can only use one.
+  `{plex}{" - $vf"}` gives `Dune (2021)/Dune (2021) - 1080p.ext`. The helper
+  chooses the folders even in an unused branch of a condition, so a template can
+  only use one.
 
 The layouts follow each server's own naming guides:
 Plex ([movies](https://support.plex.tv/articles/naming-and-organizing-your-movie-media-files/),
