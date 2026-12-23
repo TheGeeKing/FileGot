@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -231,6 +232,16 @@ func (profiles *Profiles) activate(profile storedProfile) error {
 		return errors.New("these preferences do not support switching profiles")
 	}
 	captured := profileValues(profile.Settings.settings())
+	for key, data := range profile.Settings.unknown() {
+		var value any
+		if json.Unmarshal(data, &value) != nil {
+			continue
+		}
+		switch value.(type) {
+		case bool, float64, string: // the preferences cannot hold decoded lists
+			captured[key] = value
+		}
+	}
 	captured[activeProfileKey] = profile.ID
 	preferences.WriteValues(func(current map[string]any) {
 		for key, value := range captured {
@@ -295,7 +306,9 @@ func (profiles *Profiles) load() (profileFile, error) {
 			ID: stored.Active, Name: stored.freeName(firstProfileName),
 		})
 	}
-	stored.Profiles[index].Settings = profileValues(profiles.store.Load()).raw()
+	settings := profileValues(profiles.store.Load()).raw()
+	maps.Copy(settings, stored.Profiles[index].Settings.unknown())
+	stored.Profiles[index].Settings = settings
 	return stored, nil
 }
 

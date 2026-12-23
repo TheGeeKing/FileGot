@@ -86,8 +86,7 @@ func (captured values) raw() rawValues {
 	return raw
 }
 
-// rawValues are values as they are stored. Values that this version does not
-// know are kept.
+// rawValues are values as they are stored.
 type rawValues map[string]json.RawMessage
 
 // settings decodes the values. Missing and unusable ones get their default.
@@ -101,6 +100,18 @@ func (raw rawValues) settings() Settings {
 		}
 	}
 	return NewStore(decoded).Load()
+}
+
+// unknown returns the values of a newer version, which this one keeps but does
+// not use.
+func (raw rawValues) unknown() rawValues {
+	known := captureSettings(Defaults())
+	unknown := maps.Clone(raw)
+	maps.DeleteFunc(unknown, func(key string, _ json.RawMessage) bool {
+		_, ok := known[key]
+		return ok
+	})
+	return unknown
 }
 
 // decodeLike decodes data into the type of example.

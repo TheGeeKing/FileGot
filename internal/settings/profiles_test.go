@@ -324,3 +324,27 @@ func TestPreferencesBeingWrittenAreNotRestored(t *testing.T) {
 	}
 }
 
+func TestSettingsOfANewerVersionAreKept(t *testing.T) {
+	profiles, store, _ := newProfiles(t)
+	first := profiles.ActiveID()
+	laptop := mustCreate(t, profiles, "Laptop")
+	data, err := os.ReadFile(profiles.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := strings.ReplaceAll(string(data), `"naming.mode"`, `"naming.future": "kept", "naming.mode"`)
+	if err := os.WriteFile(profiles.path, []byte(newer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{laptop.ID, first} {
+		if err := profiles.Switch(id); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.preferences.String("naming.future"); got != "kept" {
+			t.Fatalf("the preferences have %q", got)
+		}
+	}
+	if data, err = os.ReadFile(profiles.path); err != nil || strings.Count(string(data), `"naming.future": "kept"`) != 2 {
+		t.Fatalf("the newer setting was lost: %s, %v", data, err)
+	}
+}
