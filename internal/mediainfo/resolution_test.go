@@ -114,3 +114,36 @@ func TestResolutionClassUsesDisplayAspectRatioForPortrait(t *testing.T) {
 		})
 	}
 }
+
+func TestResolutionClassOfPackedStereoscopicVideo(t *testing.T) {
+	const sideBySide, topBottom = "Side by Side (left eye first)", "Top-Bottom (left eye first)"
+	tests := []struct{ name, width, height, ratio, layout, vf, vk, hd string }{
+		{"full side by side", "3840", "1080", "3.556", sideBySide, "1080p", "", "HD"},
+		{"cropped full side by side", "3840", "800", "4.800", sideBySide, "1080p", "", "HD"},
+		{"full side by side 720p", "2560", "720", "3.556", sideBySide, "720p", "", "HD"},
+		{"full side by side 4K", "7680", "2160", "3.556", sideBySide, "2160p", "4K", "UHD"},
+		{"full top-bottom", "1920", "2160", "0.889", topBottom, "1080p", "", "HD"},
+		{"cropped full top-bottom", "1920", "1600", "1.200", topBottom, "1080p", "", "HD"},
+		{"full top-bottom 720p", "1280", "1440", "0.889", topBottom, "720p", "", "HD"},
+		{"half side by side", "1920", "1080", "1.778", sideBySide, "1080p", "", "HD"},
+		{"cropped half side by side", "1920", "696", "2.759", sideBySide, "1080p", "", "HD"},
+		{"half top-bottom", "1920", "1080", "1.778", topBottom, "1080p", "", "HD"},
+		{"4:3 half top-bottom", "1440", "1080", "1.333", topBottom, "1080p", "", "HD"},
+		{"other layout", "1920", "1080", "1.778", "Both Eyes laced in one block (left eye first)", "1080p", "", "HD"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := videoBindings(t, map[string]string{
+				"Width": test.width, "Height": test.height,
+				"DisplayAspectRatio": test.ratio, "MultiView_Layout": test.layout,
+			})
+			for name, want := range map[string]string{
+				"vf": test.vf, "vk": test.vk, "hd": test.hd, "resolution": test.width + "x" + test.height,
+			} {
+				if got[name] != want {
+					t.Errorf("%s = %q, want %q", name, got[name], want)
+				}
+			}
+		})
+	}
+}

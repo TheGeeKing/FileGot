@@ -363,6 +363,14 @@ func resolutionClass(video map[string]string) int {
 	if short == 0 {
 		return 0
 	}
+	// Full-size 3D packs two whole pictures in one frame: count only one. The
+	// shape tells it from half-size 3D, whose frame is no larger than usual.
+	switch layout := strings.ToLower(video["MultiView_Layout"]); {
+	case strings.HasPrefix(layout, "side by side") && long >= short*3:
+		long /= 2
+	case strings.HasPrefix(layout, "top-bottom") && long > 0 && long*3 < short*4:
+		short /= 2
+	}
 	// Portrait video is classified by its short side. Broadcast and disc formats
 	// can store a landscape picture taller than wide, as in 544x576 shown at 16:9.
 	ratio, err := strconv.ParseFloat(video["DisplayAspectRatio"], 64)
