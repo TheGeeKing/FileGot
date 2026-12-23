@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -32,7 +33,13 @@ const (
 	rateCalls  = 20
 	rateWindow = 10 * time.Second
 
-	maxAttempts   = 4
+	maxAttempts = 4
+	// maxTimeouts bounds the attempts at a server that does not answer.
+	maxTimeouts   = 2
+	answerTimeout = 15 * time.Second
+	// failureLife is how long a failure stands for its path, so that the files
+	// of a show do not repeat it one after the other.
+	failureLife   = 5 * time.Second
 	maxRedirects  = 3
 	maxRetryAfter = 10 * time.Second
 )
@@ -50,12 +57,19 @@ type Client struct {
 
 	cacheMu sync.RWMutex
 	cache   map[string]any // decoded responses by path; never modified
+	// failures are the latest failures by path; a path may load again.
+	failures map[string]failedLoad
 	// requests holds a lock for each path, so that it is loaded only once.
 	requests sync.Map
 
 	rateMu sync.Mutex
 	// calls are the times of the latest calls, at most rateCalls of them.
 	calls []time.Time
+}
+
+type failedLoad struct {
+	err  error
+	time time.Time
 }
 
 // Error is a refusal by TVmaze.
@@ -75,14 +89,20 @@ func (err *Error) Error() string {
 }
 
 func New() *Client {
+	// The whole timeout leaves time to download a long episode list.
+	return NewWithHTTPClient(defaultBaseURL, &http.Client{Timeout: 30 * time.Second, Transport: newTransport()})
+}
+
+func newTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// TVmaze may block addresses that hold several idle connections.
 	transport.MaxIdleConnsPerHost = 1
-	return NewWithHTTPClient(defaultBaseURL, &http.Client{Timeout: 30 * time.Second, Transport: transport})
+	transport.ResponseHeaderTimeout = answerTimeout
+	return transport
 }
 
 func NewWithHTTPClient(baseURL string, httpClient *http.Client) *Client {
-	client := &Client{baseURL: strings.TrimRight(baseURL, "/"), cache: make(map[string]any)}
+	client := &Client{baseURL: strings.TrimRight(baseURL, "/"), cache: make(map[string]any), failures: make(map[string]failedLoad)}
 	// A copy, whose redirects count in the rate limit like any other call.
 	limited := *httpClient
 	limited.CheckRedirect = func(request *http.Request, via []*http.Request) error {
@@ -262,17 +282,32 @@ func load[T any](ctx context.Context, client *Client, path string) (T, error) {
 	if cached, found := client.cached(path); found {
 		return cached.(T), nil
 	}
-	body, err := client.get(ctx, path)
-	if err != nil {
+	if err := client.recentFailure(path); err != nil {
 		return result, err
 	}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return result, fmt.Errorf("decode TVmaze response: %w", err)
+	body, err := client.get(ctx, path)
+	if err == nil {
+		if err = json.Unmarshal(body, &result); err != nil {
+			err = fmt.Errorf("decode TVmaze response: %w", err)
+		}
 	}
 	client.cacheMu.Lock()
-	client.cache[path] = result
-	client.cacheMu.Unlock()
-	return result, nil
+	defer client.cacheMu.Unlock()
+	if err == nil {
+		client.cache[path] = result
+	} else if ctx.Err() == nil { // giving up is up to each caller
+		client.failures[path] = failedLoad{err: err, time: time.Now()}
+	}
+	return result, err
+}
+
+func (client *Client) recentFailure(path string) error {
+	client.cacheMu.RLock()
+	defer client.cacheMu.RUnlock()
+	if latest := client.failures[path]; time.Since(latest.time) < failureLife {
+		return latest.err
+	}
+	return nil
 }
 
 func (client *Client) cached(path string) (any, bool) {
@@ -283,12 +318,17 @@ func (client *Client) cached(path string) (any, bool) {
 }
 
 func (client *Client) get(ctx context.Context, path string) ([]byte, error) {
+	timeouts := 0
 	for attempt := 1; ; attempt++ {
 		if err := client.waitForTurn(ctx); err != nil {
 			return nil, err
 		}
 		body, delay, err := client.request(ctx, path, attempt)
-		if err == nil || delay == 0 || attempt == maxAttempts || ctx.Err() != nil {
+		var failed net.Error
+		if errors.As(err, &failed) && failed.Timeout() {
+			timeouts++
+		}
+		if err == nil || delay == 0 || attempt == maxAttempts || timeouts == maxTimeouts || ctx.Err() != nil {
 			return body, err
 		}
 		if err := wait(ctx, delay); err != nil {

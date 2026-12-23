@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -193,7 +194,7 @@ func TestRateLimitBackoffIsBounded(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		start = time.Now()
-		if _, err := client.ShowDetails(ctx, 1, ""); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := client.ShowDetails(ctx, 2, ""); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("cancelled backoff error = %v", err)
 		}
 		if waited := time.Since(start); waited > time.Second {
@@ -268,6 +269,85 @@ func TestLookupFollowsTheRedirectWithinTheRateLimit(t *testing.T) {
 		}
 		if _, found, err := client.LookupShow(t.Context(), media.Identifier{Source: media.TVDB, Value: "404"}, ""); found || err != nil {
 			t.Errorf("unknown ID = %t, %v; want not found without an error", found, err)
+		}
+	})
+}
+
+func TestHangingServerFailsSoon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		transport := newTransport()
+		// A server that accepts connections and never answers.
+		transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+			calls++
+			local, remote := net.Pipe()
+			go func() { _, _ = io.Copy(io.Discard, remote) }()
+			return local, nil
+		}
+		client := NewWithHTTPClient("http://tvmaze.test", &http.Client{Transport: transport})
+		start := time.Now()
+		_, err := client.ShowDetails(t.Context(), 1, "")
+		var timeout net.Error
+		if !errors.As(err, &timeout) || !timeout.Timeout() {
+			t.Errorf("error = %v, want a timeout", err)
+		}
+		if waited := time.Since(start); calls != 2 || waited > 45*time.Second {
+			t.Errorf("gave up after %d calls and %s", calls, waited)
+		}
+	})
+}
+
+func TestFilesOfAShowShareAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls, broken := 0, true
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(*http.Request) (*http.Response, error) {
+				calls++
+				if broken {
+					return respond(503, "", ""), nil
+				}
+				return respond(200, `[]`, ""), nil
+			})})
+		var wait sync.WaitGroup
+		for range 4 {
+			wait.Go(func() {
+				for range 2 {
+					if _, err := client.SeasonEpisodes(t.Context(), 1, 1, ""); err == nil {
+						t.Error("no error")
+					}
+				}
+			})
+		}
+		wait.Wait()
+		if calls != maxAttempts {
+			t.Errorf("made %d calls for 8 files, want %d", calls, maxAttempts)
+		}
+
+		broken = false
+		time.Sleep(failureLife)
+		if _, err := client.SeasonEpisodes(t.Context(), 1, 1, ""); err != nil {
+			t.Errorf("a later retry repeats the old failure: %v", err)
+		}
+	})
+}
+
+func TestCancellationIsNotShared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(request *http.Request) (*http.Response, error) {
+				select {
+				case <-time.After(3 * time.Second):
+					return respond(200, `{"id":1,"name":"Show"}`, ""), nil
+				case <-request.Context().Done():
+					return nil, request.Context().Err()
+				}
+			})})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		go func() { _, _ = client.ShowDetails(ctx, 1, "") }()
+		synctest.Wait()
+		if show, err := client.ShowDetails(t.Context(), 1, ""); err != nil || show.Name != "Show" {
+			t.Errorf("show = %#v, %v after another caller gave up", show, err)
 		}
 	})
 }
