@@ -20,9 +20,12 @@ func specialsEngine(t *testing.T) *Matcher {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		results := map[string]string{
-			"/search/tv?Lost":         `{"results":[{"id":2,"name":"Lost","first_air_date":"2004-09-22"}]}`,
-			"/search/tv?Specials":     `{"results":[{"id":3,"name":"Specials"}]}`,
-			"/search/movie?The Title": `{"results":[{"id":4,"title":"The Title"}]}`,
+			"/search/tv?Lost":                  `{"results":[{"id":2,"name":"Lost","first_air_date":"2004-09-22"}]}`,
+			"/search/tv?TV":                    `{"results":[{"id":2,"name":"TV"}]}`,
+			"/search/tv?Doctor Who":            `{"results":[{"id":5,"name":"Doctor Who"}]}`,
+			"/search/tv?Beat Holiday Specials": `{"results":[{"id":6,"name":"Beat Holiday Specials"}]}`,
+			"/search/tv?Specials":              `{"results":[{"id":3,"name":"Specials"}]}`,
+			"/search/movie?The Title":          `{"results":[{"id":4,"title":"The Title"}]}`,
 		}
 		switch request.URL.Path {
 		case "/search/tv", "/search/movie":
@@ -34,12 +37,12 @@ func specialsEngine(t *testing.T) *Matcher {
 		case "/tv/2":
 			_, _ = writer.Write([]byte(`{"id":2,"name":"Lost","seasons":[
 				{"season_number":0,"episode_count":3},{"season_number":1,"episode_count":1}]}`))
-		case "/tv/2/season/0":
+		case "/tv/2/season/0", "/tv/5/season/0", "/tv/6/season/0":
 			_, _ = writer.Write([]byte(`{"episodes":[
 				{"id":20,"name":"The Journey","season_number":0,"episode_number":1},
 				{"id":21,"name":"","season_number":0,"episode_number":2},
 				{"id":22,"name":"Answers","season_number":0,"episode_number":3}]}`))
-		case "/tv/2/season/1":
+		case "/tv/2/season/1", "/tv/5/season/1":
 			_, _ = writer.Write([]byte(`{"episodes":[{"id":30,"name":"Pilot","season_number":1,"episode_number":1}]}`))
 		default:
 			http.NotFound(writer, request)
@@ -109,5 +112,40 @@ func TestReviewedShowDoesNotGuessTheNumberOfASpecial(t *testing.T) {
 
 	if got[0].Status != media.Ready || got[1].Status != media.Review {
 		t.Fatalf("statuses = %s and %s (%s), want ready and review", got[0].Status, got[1].Status, got[1].Message)
+	}
+}
+
+func TestSpecialsFolderDoesNotOutrankTheShowInTheFilename(t *testing.T) {
+	engine := specialsEngine(t)
+	for _, name := range []string{"Doctor Who.S00E01.mkv", "Doctor Who.S01E01.mkv", "Doctor Who - Special 1.mkv"} {
+		got := engine.Match(context.Background(), []media.File{parsedFile("TV", "Specials", name)}, settings.Defaults())[0]
+		if got.Status != media.Ready || got.Candidate.Title != "Doctor Who" {
+			t.Errorf("%s = %s %q (%s), want Doctor Who", got.Path, got.Status, got.Proposed, got.Message)
+		}
+	}
+}
+
+func TestMatchKeepsAShowTitleThatEndsInSpecials(t *testing.T) {
+	engine := specialsEngine(t)
+	for name, want := range map[string]string{
+		"Beat Holiday Specials S00E01.mkv": "Beat Holiday Specials - S00E01 - The Journey.mkv",
+		"Lost Specials S00E01.mkv":         "Lost - S00E01 - The Journey.mkv",
+	} {
+		got := engine.Match(context.Background(), []media.File{parsedFile(name)}, settings.Defaults())[0]
+		if got.Status != media.Ready || got.Proposed != want {
+			t.Errorf("%s = %s %q (%s), want %q", name, got.Status, got.Proposed, got.Message, want)
+		}
+	}
+}
+
+func TestRematchingAReviewedSpecialAsksForItsNumber(t *testing.T) {
+	engine := specialsEngine(t)
+	file := parsedFile("Lost", "Specials", "The Title.mkv")
+	file.Status, file.Reviewed = media.Review, media.TitleID{ID: 2, Kind: media.Episode}
+
+	got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
+
+	if got.Status != media.Review || !strings.HasPrefix(got.Message, "special without an episode number") {
+		t.Fatalf("file = %s (%s)", got.Status, got.Message)
 	}
 }

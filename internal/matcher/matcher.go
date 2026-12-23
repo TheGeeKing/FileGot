@@ -166,6 +166,10 @@ func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, op
 		return file
 	}
 	refreshed := matcher.Resolve(ctx, file, candidate, options)
+	if refreshed.Status == media.Review {
+		file.Message = refreshed.Message
+		return file
+	}
 	if refreshed.Status != media.Ready {
 		file.Message = "could not refresh the reviewed match: " + refreshed.Message
 		return file
@@ -444,6 +448,13 @@ func (matcher *Matcher) searchEpisodeGroup(
 			if lastErr != nil {
 				continue
 			}
+			if full, ok := media.FullSpecialsTitle(files[index].Path, parsed); ok && position == len(folders) {
+				if others, err := search(full); err == nil {
+					if selected, automatic := automaticCandidate(full, others); automatic {
+						return others, selected, full, true, nil
+					}
+				}
+			}
 			if selected, automatic := automaticCandidate(parsed, found); automatic &&
 				(position == len(folders) || !filenameDisagrees(files[index], parsed, selected, search)) {
 				return found, selected, parsed, true, nil
@@ -483,9 +494,10 @@ func interleave(first, second []media.Candidate) []media.Candidate {
 }
 
 // seasonFolderHints returns the folder titles of a file in a season folder. That
-// layout marks a show folder, so its title is trusted over the filename's.
+// layout marks a show folder, so its title is trusted over the filename's. Several
+// shows may share a Specials folder.
 func seasonFolderHints(path string) []media.Parsed {
-	if !media.IsSeasonFolder(filepath.Dir(path)) {
+	if folder := filepath.Dir(path); !media.IsSeasonFolder(folder) || media.IsSpecialsFolder(folder) {
 		return nil
 	}
 	return media.ParentHints(path)
