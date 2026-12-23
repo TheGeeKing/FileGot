@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/TheGeeKing/FileGot/internal/metadata"
 )
 
 var videoExtensions = map[string]struct{}{
@@ -42,7 +44,7 @@ func DiscoverContext(ctx context.Context, paths []string, options DiscoverOption
 		if _, exists := seen[key]; exists {
 			return nil
 		}
-		if !IsVideo(absolute) {
+		if !IsVideo(absolute) || metadata.IsTemporary(absolute) {
 			return nil
 		}
 		seen[key] = struct{}{}

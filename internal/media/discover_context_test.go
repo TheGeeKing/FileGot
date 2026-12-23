@@ -24,3 +24,16 @@ func TestDiscoverContextStopsWhenCancelled(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverSkipsUnfinishedRemux(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"Dune.2021.mp4", "Dune.2021.mp4.filegot-tmp.mp4"} {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := Discover([]string{root}, DiscoverOptions{})
+	if err != nil || len(files) != 1 || filepath.Base(files[0].Path) != "Dune.2021.mp4" {
+		t.Fatalf("Discover() = %v, %v", files, err)
+	}
+}
