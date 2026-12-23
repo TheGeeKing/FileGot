@@ -144,3 +144,27 @@ func TestReadersDoNotHideAnInterruptedRename(t *testing.T) {
 		t.Fatalf("%d of 400 readers missed the interrupted rename", count)
 	}
 }
+
+func TestExclusiveKeepsOthersOutBetweenChanges(t *testing.T) {
+	root, journalPath := t.TempDir(), filepath.Join(t.TempDir(), "history.json")
+	manager, other := NewManager(journalPath), NewManager(journalPath)
+	other.lockWait = 0
+	from, to := filepath.Join(root, "a.mkv"), filepath.Join(root, "b.mkv")
+	writeFile(t, from, "a")
+	err := manager.Exclusive(func(held *Manager) error {
+		if err := held.Apply([]Operation{{From: from, To: to, Date: time.Now()}}); err != nil {
+			return err
+		}
+		if err := other.Revert(batchesOf(t, other)[0].ID, []int{0}); !errors.Is(err, ErrBusy) {
+			t.Errorf("Revert() = %v, want ErrBusy", err)
+		}
+		_, err := held.ApplyDates()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Revert(batchesOf(t, other)[0].ID, []int{0}); err != nil {
+		t.Fatalf("the lock was not released: %v", err)
+	}
+}

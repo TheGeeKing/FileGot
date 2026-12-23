@@ -69,6 +69,8 @@ type Manager struct {
 	setTimes    func(path string, modified, created time.Time) error
 	// lockWait is how long to wait for another process to finish.
 	lockWait time.Duration
+	// held means that the lock is taken already, by Exclusive.
+	held bool
 	// ctx cancels operations; nil never does. See WithContext.
 	ctx context.Context
 	// applied is the batch that Apply completed last, for ApplyDates.

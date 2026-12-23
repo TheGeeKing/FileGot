@@ -2050,11 +2050,14 @@ func (application *Application) applyOperations(operations []rename.Operation, w
 	application.setStatus(wording.progress)
 	application.updateButtons()
 	application.tasks.Go(func() {
-		err := application.renamer.Apply(operations)
-		metadataFailures := map[string]error(nil)
+		var metadataFailures map[string]error
 		var writeErrors []error
 		dated, datesErr := 0, error(nil)
-		if err == nil {
+		// Another FileGot could move the files while their metadata is written.
+		err := application.renamer.Exclusive(func(renamer *rename.Manager) error {
+			if err := renamer.Apply(operations); err != nil {
+				return err
+			}
 			metadataFailures, writeErrors = plan.WriteMetadata(
 				context.Background(),
 				application.metadataWriter.WriteInPlace,
@@ -2065,9 +2068,10 @@ func (application *Application) applyOperations(operations []rename.Operation, w
 			if slices.ContainsFunc(operations, func(operation rename.Operation) bool {
 				return !operation.Date.IsZero()
 			}) {
-				dated, datesErr = application.renamer.ApplyDates()
+				dated, datesErr = renamer.ApplyDates()
 			}
-		}
+			return nil
+		})
 		fyne.Do(func() {
 			application.busy = false
 			defer application.runQueued()
@@ -2200,20 +2204,23 @@ func (application *Application) writeMetadata() {
 	application.busy = true
 	application.setStatus("Writing embedded metadata…")
 	application.updateButtons()
-	go func() {
+	application.tasks.Go(func() {
 		var writeErrors []error
 		written := make(map[string]bool, len(files))
 		failed := make(map[string]error, len(files))
-		for _, file := range files {
-			values := plan.EmbeddedMetadata(file, fields)
-			if err := application.metadataWriter.WriteInPlace(file.Path, values); err != nil {
-				writeErrors = append(writeErrors, fmt.Errorf("%s: %w", file.Path, err))
-				failed[pathKey(file.Path)] = err
-			} else {
-				written[pathKey(file.Path)] = true
+		lockErr := application.renamer.Exclusive(func(*rename.Manager) error {
+			for _, file := range files {
+				values := plan.EmbeddedMetadata(file, fields)
+				if err := application.metadataWriter.WriteInPlace(file.Path, values); err != nil {
+					writeErrors = append(writeErrors, fmt.Errorf("%s: %w", file.Path, err))
+					failed[pathKey(file.Path)] = err
+				} else {
+					written[pathKey(file.Path)] = true
+				}
 			}
-		}
-		err := errors.Join(writeErrors...)
+			return nil
+		})
+		err := errors.Join(append(writeErrors, lockErr)...)
 		fyne.Do(func() {
 			application.busy = false
 			defer application.runQueued()
@@ -2226,7 +2233,7 @@ func (application *Application) writeMetadata() {
 			applyMetadataWriteResults(application.files, written, failed)
 			application.refresh()
 		})
-	}()
+	})
 }
 
 func applyMetadataWriteResults(files []media.File, written map[string]bool, failed map[string]error) {
