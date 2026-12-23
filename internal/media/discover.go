@@ -1,6 +1,7 @@
 package media
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -25,9 +26,12 @@ type DiscoverOptions struct {
 // walkDir is replaced by tests to simulate unreadable folders.
 var walkDir = filepath.WalkDir
 
+// Discover returns the video files in paths. A path that cannot be read does not
+// stop the others: the files found are returned together with the joined errors.
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	seen := make(map[string]struct{})
 	var files []File
+	var failures []error
 
 	add := func(path string) error {
 		absolute, err := filepath.Abs(path)
@@ -57,11 +61,12 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			failures = append(failures, fmt.Errorf("%s: %w", path, err))
+			continue
 		}
 		if !info.IsDir() {
 			if err := add(path); err != nil {
-				return nil, err
+				failures = append(failures, err)
 			}
 			continue
 		}
@@ -101,11 +106,11 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return add(current)
 		})
 		if err != nil {
-			return nil, fmt.Errorf("scan %s: %w", root, err)
+			failures = append(failures, fmt.Errorf("scan %s: %w", root, err))
 		}
 	}
 
-	return files, nil
+	return files, errors.Join(failures...)
 }
 
 // pathKey is the same for every spelling of an absolute path.

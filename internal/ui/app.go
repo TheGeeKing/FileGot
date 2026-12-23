@@ -850,8 +850,11 @@ func (application *Application) addPathsNow(paths []string) {
 			skipErr = err
 		},
 	})
-	if err != nil {
-		dialog.ShowError(err, application.window)
+	// One dialog reports everything, because matching replaces the status.
+	if failure := errors.Join(err, skippedError(skipped, skipErr)); failure != nil {
+		dialog.ShowError(failure, application.window)
+	}
+	if err != nil && len(discovered) == 0 && len(skipped) == 0 {
 		return
 	}
 
@@ -871,8 +874,6 @@ func (application *Application) addPathsNow(paths []string) {
 	status := fmt.Sprintf("Added %d video file(s)", added)
 	if len(skipped) > 0 {
 		status += fmt.Sprintf("; %d subfolder(s) could not be fully read", len(skipped))
-		// Automatic matching replaces the status, so a dialog reports them too.
-		dialog.ShowError(skippedError(skipped, skipErr), application.window)
 	}
 	application.setStatus(status + ".")
 	application.reconcileExpectedEpisodes()
@@ -888,8 +889,11 @@ func (application *Application) addPathsNow(paths []string) {
 }
 
 // skippedError gives the reason for a single skipped subfolder, or names the
-// first few of several.
+// first few of several. It is nil when none was skipped.
 func skippedError(folders []string, err error) error {
+	if len(folders) == 0 {
+		return nil
+	}
 	if len(folders) == 1 {
 		return fmt.Errorf("a subfolder could not be fully read: %w", err)
 	}

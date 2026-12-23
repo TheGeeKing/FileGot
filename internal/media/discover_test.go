@@ -103,6 +103,23 @@ func TestDiscoverReportsASkippedSubfolderOnceForEverySpelling(t *testing.T) {
 	}
 }
 
+func TestDiscoverKeepsReadableItemsWhenAnotherFails(t *testing.T) {
+	root := discoverTree(t, "a/First.2024.mkv", "b/Hidden.2024.mkv", "Last.2024.mkv")
+	missing, unreadable := filepath.Join(root, "missing.mkv"), filepath.Join(root, "b")
+	failReading(t, unreadable)
+
+	files, err := Discover(
+		[]string{missing, filepath.Join(root, "a"), unreadable, filepath.Join(root, "Last.2024.mkv")},
+		DiscoverOptions{Recursive: true},
+	)
+	if len(files) != 2 {
+		t.Errorf("found %d files, want 2", len(files))
+	}
+	if !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("err = %v, want both failures", err)
+	}
+}
+
 func TestDiscoverReportsAnUnreadableAddedFolder(t *testing.T) {
 	root := discoverTree(t, "Movie.2024.mkv")
 	options := DiscoverOptions{Recursive: true, OnSkip: func(folder string, _ error) {
