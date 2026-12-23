@@ -120,7 +120,9 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 							continue
 						}
 						files[index].Candidates = candidates
-						if len(candidates) > 0 {
+						if err == nil && files[index].Parsed.UnnumberedSpecial() {
+							setUnnumberedSpecial(&files[index])
+						} else if len(candidates) > 0 {
 							files[index].Status = media.Review
 							files[index].Message = "choose a " + options.TVProvider.Label() + " series"
 						} else if err != nil {
@@ -185,6 +187,10 @@ func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, op
 		return file
 	}
 	refreshed := matcher.Resolve(ctx, file, candidate, options)
+	if refreshed.Status == media.Review {
+		file.Message = refreshed.Message
+		return file
+	}
 	if refreshed.Status != media.Ready {
 		file.Message = "could not refresh the reviewed match: " + refreshed.Message
 		return file
@@ -468,6 +474,13 @@ func (matcher *Matcher) searchEpisodeGroup(
 			if lastErr != nil {
 				continue
 			}
+			if full, ok := media.FullSpecialsTitle(files[index].Path, parsed); ok && position == len(folders) {
+				if others, err := search(full); err == nil {
+					if selected, automatic := automaticCandidate(full, others); automatic {
+						return others, selected, full, true, nil
+					}
+				}
+			}
 			if selected, automatic := automaticCandidate(parsed, found); automatic &&
 				(position == len(folders) || !filenameDisagrees(files[index], parsed, selected, search)) {
 				return found, selected, parsed, true, nil
@@ -507,9 +520,10 @@ func interleave(first, second []media.Candidate) []media.Candidate {
 }
 
 // seasonFolderHints returns the folder titles of a file in a season folder. That
-// layout marks a show folder, so its title is trusted over the filename's.
+// layout marks a show folder, so its title is trusted over the filename's. Several
+// shows may share a Specials folder.
 func seasonFolderHints(path string) []media.Parsed {
-	if !media.IsSeasonFolder(filepath.Dir(path)) {
+	if folder := filepath.Dir(path); !media.IsSeasonFolder(folder) || media.IsSpecialsFolder(folder) {
 		return nil
 	}
 	return media.ParentHints(path)
@@ -586,6 +600,10 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 	candidate.Episodes = file.Parsed.Episodes
 
 	if candidate.Kind == media.Episode {
+		if file.Parsed.UnnumberedSpecial() {
+			setUnnumberedSpecial(&file)
+			return file
+		}
 		// The provider of the match, which may not be the selected one.
 		provider, err := matcher.tvProvider(candidate.Provider)
 		if err != nil {
@@ -987,6 +1005,16 @@ func setError(file *media.File, err error) {
 	if !file.Imported {
 		file.Candidate = media.Candidate{}
 	}
+}
+
+// setUnnumberedSpecial leaves the episode number to the user. Without candidates,
+// Review asks for it, and lets the user choose a movie instead.
+func setUnnumberedSpecial(file *media.File) {
+	file.Candidate = media.Candidate{}
+	file.Candidates = nil
+	file.Proposed = ""
+	file.Status = media.Review
+	file.Message = "special without an episode number: enter it in Review"
 }
 
 func first(candidates []media.Candidate) media.Candidate {

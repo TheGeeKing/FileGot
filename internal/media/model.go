@@ -37,6 +37,13 @@ type Parsed struct {
 	Problem  string
 }
 
+// UnnumberedSpecial reports whether the file is a special whose episode number is
+// unknown. Season 0 with an episode number is an ordinary episode.
+func (parsed Parsed) UnnumberedSpecial() bool {
+	return parsed.Kind == Episode && parsed.Season == 0 && parsed.Episode == 0 &&
+		parsed.ShowEpisode == 0 && !parsed.MultiEpisode
+}
+
 type Candidate struct {
 	Provider             Provider // the source of ID
 	ID                   int

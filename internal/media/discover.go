@@ -1,6 +1,7 @@
 package media
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,11 +18,20 @@ var videoExtensions = map[string]struct{}{
 type DiscoverOptions struct {
 	Recursive    bool
 	IgnoreHidden bool
+	// OnSkip, when set, is called once for each subfolder that cannot be fully
+	// read. The files that could be listed in it are still returned.
+	OnSkip func(folder string, err error)
 }
 
+// walkDir is replaced by tests to simulate unreadable folders.
+var walkDir = filepath.WalkDir
+
+// Discover returns the video files in paths. A path that cannot be read does not
+// stop the others: the files found are returned together with the joined errors.
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	seen := make(map[string]struct{})
 	var files []File
+	var failures []error
 
 	add := func(path string) error {
 		absolute, err := filepath.Abs(path)
@@ -29,10 +39,7 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return err
 		}
 		absolute = filepath.Clean(absolute)
-		key := absolute
-		if runtime.GOOS == "windows" {
-			key = strings.ToLower(key)
-		}
+		key := pathKey(absolute)
 		if _, exists := seen[key]; exists {
 			return nil
 		}
@@ -54,19 +61,35 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			failures = append(failures, fmt.Errorf("%s: %w", path, err))
+			continue
 		}
 		if !info.IsDir() {
 			if err := add(path); err != nil {
-				return nil, err
+				failures = append(failures, err)
 			}
 			continue
 		}
 
 		root := filepath.Clean(path)
-		err = filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+		err = walkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				return walkErr
+				if current == root {
+					return walkErr
+				}
+				absolute, err := filepath.Abs(current)
+				if err != nil {
+					return err
+				}
+				key := pathKey(absolute)
+				if _, exists := seen[key]; exists {
+					return nil
+				}
+				seen[key] = struct{}{}
+				if options.OnSkip != nil {
+					options.OnSkip(current, walkErr)
+				}
+				return nil
 			}
 			if current != root && entry.IsDir() && !options.Recursive {
 				return filepath.SkipDir
@@ -83,11 +106,19 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return add(current)
 		})
 		if err != nil {
-			return nil, fmt.Errorf("scan %s: %w", root, err)
+			failures = append(failures, fmt.Errorf("scan %s: %w", root, err))
 		}
 	}
 
-	return files, nil
+	return files, errors.Join(failures...)
+}
+
+// pathKey is the same for every spelling of an absolute path.
+func pathKey(absolute string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(absolute)
+	}
+	return absolute
 }
 
 func IsVideo(path string) bool {

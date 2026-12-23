@@ -48,13 +48,19 @@ func relateShow(local, expected media.File) showRelation {
 	// episode number, the name may hold an episode title or a release code instead
 	// of a show.
 	title, repeatsEpisode := "", false
-	if own := media.Parse(filepath.Base(local.Path)); own.Kind == media.Episode {
+	own := media.Parse(filepath.Base(local.Path))
+	// As in Specials/Show - Christmas Special 2, whose number only counts those.
+	looseLabel := local.Parsed.UnnumberedSpecial() && !own.UnnumberedSpecial()
+	if own.Kind == media.Episode && !looseLabel {
 		title = showTitleKey(own.Query)
 		number, err := strconv.Atoi(title)
 		// As in 01 - S01E01 - Pilot.
 		repeatsEpisode = err == nil && number == own.Episode
 	}
 	if slices.Contains(names, title) {
+		return sameShow
+	}
+	if full, ok := media.FullSpecialsTitle(local.Path, local.Parsed); ok && slices.Contains(names, showTitleKey(full.Query)) {
 		return sameShow
 	}
 	// Star.Trek.Voyager in a Star Trek folder is a spin-off, not an abbreviation.
@@ -84,10 +90,32 @@ func namesAnotherShow(local, expected media.File) bool {
 	return relateShow(local, expected) == anotherShow
 }
 
+// neverPairs reports whether automatic pairing must not consider local for
+// expected: they are from different shows, or only one of them is a special.
+func neverPairs(local, expected media.File) bool {
+	return mixesSpecials(local, expected) || namesAnotherShow(local, expected)
+}
+
+// mixesSpecials reports whether only one of local and expected is a special. An
+// S01E00 may be either, since other sources list some specials in a season.
+func mixesSpecials(local, expected media.File) bool {
+	parsed := local.Parsed
+	if parsed.Kind != media.Episode || parsed.ShowEpisode > 0 {
+		return false
+	}
+	if parsed.Season == 0 {
+		return expected.Candidate.Season != 0
+	}
+	return parsed.Episode > 0 && expected.Candidate.Season == 0
+}
+
 // competesForExpected reports whether other, which has the same episode number or
 // title as local, makes pairing local with expected ambiguous. A file of another
 // show does not when local is known to belong to the right one.
 func competesForExpected(other, local, expected media.File) bool {
+	if mixesSpecials(other, expected) {
+		return false
+	}
 	return !namesAnotherShow(other, expected) || relateShow(local, expected) != sameShow
 }
 
