@@ -496,6 +496,7 @@ func TestTokenIsNeverPrinted(t *testing.T) {
 		{"rename", "--json", f.media},
 		{"rename", "--json", "--apply", f.media},
 		{"rename", "--json", filepath.Join(f.media, "environment-secret")},
+		{"rename", "--json", "--environment-secret"},
 		{"rename", "--environment-secret", f.media},
 		{"environment-secret"},
 		{"undo", "environment-secret"},
@@ -692,5 +693,183 @@ func TestNotesGoToStandardError(t *testing.T) {
 	f.succeed("rename", "--apply", "--json", filepath.Join(f.media, "Dune.mkv"))
 	if !f.report().Applied || !strings.Contains(f.stderr.String(), "1 file(s) without a usable date") {
 		t.Fatalf("stdout = %s, stderr = %s", &f.stdout, &f.stderr)
+	}
+}
+
+// A remux in progress, or one that was killed, leaves a file that is no video.
+func TestUnfinishedRemuxIsIgnored(t *testing.T) {
+	f := newFixture(t)
+	movie := f.file("Dune.2021.mp4")
+	f.file("Dune.2021.mp4.filegot-tmp.mp4")
+	f.succeed("rename", "--json", f.media)
+	assertRows(t, f.report().Files,
+		row{From: movie, To: filepath.Join(f.media, "Dune (2021).mp4"), Status: "ready"})
+}
+
+type pendingFile struct {
+	from, temp, to string
+	placed, dated  bool
+}
+
+// pend writes the journal of an interrupted operation.
+func (f *fixture) pend(mode string, files ...pendingFile) {
+	f.t.Helper()
+	f.configure()
+	var operations, recorded []any
+	for _, file := range files {
+		operation := map[string]any{"from": file.from, "temp": file.temp, "to": file.to, "placed": file.placed}
+		if file.dated {
+			operation["dates"] = map[string]any{"set": "2020-01-02T00:00:00Z", "previous_modified": "2021-01-02T00:00:00Z"}
+		}
+		operations = append(operations, operation)
+		recorded = append(recorded, map[string]any{"from": file.to, "to": file.from})
+	}
+	data, err := json.Marshal(map[string]any{
+		"version": 3, "batches": []any{map[string]any{"id": "1", "files": recorded}},
+		"pending": map[string]any{"mode": mode, "batch_id": "1", "operations": operations},
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(f.env.HistoryPath), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(f.env.HistoryPath, data, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) path(name string) string { return filepath.Join(f.media, name) }
+
+func TestRecoverReportsFilesThatDoNotMove(t *testing.T) {
+	f := newFixture(t)
+	home := f.file("home.mkv")
+	f.pend("apply",
+		pendingFile{from: home, temp: f.path("1.tmp"), to: f.path("x.mkv")},
+		pendingFile{from: f.path("deleted.mkv"), temp: f.path("2.tmp"), to: f.path("y.mkv")},
+	)
+	for _, args := range [][]string{{"recover", "--json"}, {"recover", "--json", "--apply"}} {
+		f.succeed(args...)
+		rows := f.report().Files
+		if len(rows) != 2 || rows[0] != (row{From: home, Status: "unchanged"}) ||
+			rows[1].From != f.path("deleted.mkv") || rows[1].Status != "missing" || rows[1].Message == "" {
+			t.Fatalf("%v: rows = %+v", args, rows)
+		}
+		if f.report().Applied {
+			t.Fatalf("%v: nothing moved, but it is reported as applied", args)
+		}
+	}
+	// The journal is cleared all the same.
+	f.succeed("recover", "--json")
+	if rows := f.report().Files; len(rows) != 0 {
+		t.Fatalf("still recorded: %+v", rows)
+	}
+}
+
+func TestRecoverReportsWhatItCouldNotPutBack(t *testing.T) {
+	f := newFixture(t)
+	free, taken := f.path("free.mkv"), f.file("taken.mkv")
+	first, second := f.file("1.tmp"), f.file("2.tmp")
+	gone := filepath.Join(f.root, "unplugged", "z.mkv")
+	f.pend("apply",
+		pendingFile{from: free, temp: first, to: f.path("x.mkv")},
+		pendingFile{from: taken, temp: second, to: f.path("y.mkv")},
+		pendingFile{from: gone, temp: gone + ".tmp", to: gone + ".new"},
+	)
+	before := f.tree()
+	if code := f.run("recover", "--json"); code != 1 {
+		t.Fatalf("the preview exited with %d", code)
+	}
+	f.assertUnchanged(before)
+	check := func(status string) {
+		t.Helper()
+		rows := f.report().Files
+		if len(rows) != 3 || rows[0].Status != status || rows[1].Status != "blocked" ||
+			rows[1].From != second || rows[1].Message == "" || rows[2].Status != "blocked" || rows[2].Message == "" {
+			t.Fatalf("rows = %+v", rows)
+		}
+	}
+	check("ready")
+	if code := f.run("recover", "--json", "--apply"); code != 1 {
+		t.Fatalf("exit code = %d", code)
+	}
+	check("done")
+	if !f.report().Applied {
+		t.Fatal("a file was moved, but nothing is reported as applied")
+	}
+	f.assertContent(free, "1.tmp")
+	f.assertContent(taken, "taken.mkv")
+}
+
+// Names handed from one file to the next are not taken.
+func TestRecoverShiftedNames(t *testing.T) {
+	f := newFixture(t)
+	one, two, three := f.path("1.mkv"), f.file("2.mkv"), f.file("3.mkv")
+	f.pend("apply",
+		pendingFile{from: one, temp: f.path("1.tmp"), to: two, placed: true},
+		pendingFile{from: two, temp: f.path("2.tmp"), to: three, placed: true},
+	)
+	f.succeed("recover", "--json", "--apply")
+	assertRows(t, f.report().Files, row{From: two, To: one, Status: "done"}, row{From: three, To: two, Status: "done"})
+	f.assertContent(one, "2.mkv")
+	f.assertContent(two, "3.mkv")
+}
+
+func TestRecoverWithoutEveryDateIsApplied(t *testing.T) {
+	f := newFixture(t)
+	staged := f.file("1.tmp")
+	f.pend("revert",
+		pendingFile{from: f.path("a.mkv"), temp: staged, to: f.path("x.mkv"), dated: true},
+		pendingFile{from: f.path("deleted.mkv"), temp: f.path("2.tmp"), to: f.path("y.mkv"), dated: true},
+	)
+	if code := f.run("recover", "--json", "--apply"); code != 1 {
+		t.Fatalf("exit code = %d", code)
+	}
+	result := f.report()
+	if !result.Applied || result.Files[0].Status != "done" || result.Files[1].Status != "missing" ||
+		!strings.Contains(result.Error, "dates") {
+		t.Fatalf("report = %+v", result)
+	}
+	f.assertContent(f.path("a.mkv"), "1.tmp")
+}
+
+func TestUsageErrorsAreJSONToo(t *testing.T) {
+	f := newFixture(t)
+	for _, args := range [][]string{
+		{"rename", "--json"}, {"undo", "--json", "x"}, {"rename", "--json", "--bad", "x"},
+		{"rename", "--bad", "-json=true", "x"}, {"watch", "--json"},
+	} {
+		if code := f.run(args...); code != 2 {
+			t.Fatalf("%v exited with %d", args, code)
+		}
+		if result := f.report(); result.Error == "" || result.Files == nil || f.stderr.Len() == 0 {
+			t.Fatalf("%v: report = %+v", args, result)
+		}
+	}
+	// This one is a path.
+	if code := f.run("undo", "--", "--json"); code != 2 || f.stdout.Len() != 0 {
+		t.Fatalf("exit code = %d, stdout = %s", code, &f.stdout)
+	}
+}
+
+func TestSetupFailureIsReported(t *testing.T) {
+	f := newFixture(t)
+	f.env.SetupErr = errors.New("no home folder")
+	if code := f.run("undo", "--json"); code != 1 || f.report().Error != "no home folder" {
+		t.Fatalf("exit code = %d, stdout = %s", code, &f.stdout)
+	}
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("no space left") }
+
+func TestUnwrittenResultIsAFailure(t *testing.T) {
+	f := newFixture(t)
+	f.env.Stdout = fullDisk{}
+	for _, args := range [][]string{{"recover"}, {"recover", "--json"}, {"help"}} {
+		if code := f.run(args...); code != 1 || !strings.Contains(f.stderr.String(), "no space left") {
+			t.Errorf("%v exited with %d: %s", args, code, &f.stderr)
+		}
 	}
 }

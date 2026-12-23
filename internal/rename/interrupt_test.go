@@ -73,8 +73,8 @@ func TestInterruptedListsWhatRecoverMovesBack(t *testing.T) {
 	if err != nil || !pending || len(operations) != 2 {
 		t.Fatalf("Interrupted() = %v, %v, %v", operations, pending, err)
 	}
-	if !exists(operations[0].From) || operations[0].From == first || operations[0].To != first ||
-		operations[1].From != second || operations[1].To != second {
+	if !exists(operations[0].Current) || operations[0].Current == first || operations[0].Original != first ||
+		operations[1].Current != second || operations[1].Original != second {
 		t.Fatalf("operations = %#v", operations)
 	}
 	if err := restarted.Recover(); err != nil {

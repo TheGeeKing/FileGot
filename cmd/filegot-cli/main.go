@@ -3,7 +3,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"os/signal"
 	"syscall"
@@ -23,16 +23,12 @@ func run() int {
 	// The first Ctrl+C cancels cleanly. A second one ends the program at once.
 	context.AfterFunc(ctx, stop)
 
-	preferences, err := settings.PreferencesPath()
-	if err == nil {
-		var history string
-		if history, err = settings.HistoryPath(); err == nil {
-			return cli.Run(ctx, os.Args[1:], cli.Environment{
-				Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
-				PreferencesPath: preferences, HistoryPath: history, NewClient: tmdb.New,
-			})
-		}
-	}
-	fmt.Fprintln(os.Stderr, "filegot-cli:", err)
-	return 1
+	preferences, preferencesErr := settings.PreferencesPath()
+	history, historyErr := settings.HistoryPath()
+	return cli.Run(ctx, os.Args[1:], cli.Environment{
+		Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
+		PreferencesPath: preferences, HistoryPath: history,
+		SetupErr:  errors.Join(preferencesErr, historyErr),
+		NewClient: tmdb.New,
+	})
 }

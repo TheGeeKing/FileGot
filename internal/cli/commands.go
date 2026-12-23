@@ -188,22 +188,74 @@ func (session *session) undo(result *report) error {
 	return nil
 }
 
-// recover puts the files of an interrupted operation back.
+// recover puts the files of an interrupted operation back. Unlike the others it
+// does what it can: a file that is stuck must not keep the rest away.
 func (session *session) recover(result *report) error {
-	operations, pending, err := session.renamer.Interrupted()
+	files, pending, err := session.renamer.Interrupted()
 	if err != nil || !pending {
 		return err
 	}
-	for _, operation := range operations {
-		result.Files = append(result.Files, row{From: operation.From, To: operation.To, Status: statusReady})
+	for _, file := range files {
+		result.Files = append(result.Files, interruptedRow(file))
 	}
 	if !session.apply {
-		return nil
+		if result.count(statusReady) == 0 && result.count(statusBlocked) == 0 {
+			session.note("no file has to move, but the interrupted operation is still recorded; --apply clears it")
+		}
+		return blockedRecovery(result)
 	}
-	if err := session.renamer.Recover(); err != nil {
+	err = session.renamer.Recover()
+	after, pending, afterErr := session.renamer.Interrupted()
+	if err != nil && afterErr != nil {
 		return err
 	}
-	result.finish()
+	if !pending {
+		// Everything that exists is back.
+		if result.count(statusReady) > 0 {
+			result.finish()
+		}
+		if err != nil {
+			return fmt.Errorf("the files are back, but not all of their dates: %w", err)
+		}
+		return nil
+	}
+	for index, file := range after {
+		if index >= len(files) {
+			break
+		}
+		if file.Current != files[index].Current {
+			result.Applied = true
+		}
+		if result.Files[index].Status == statusReady && file.Current == file.Original {
+			result.Files[index].Status = statusDone
+			continue
+		}
+		result.Files[index] = interruptedRow(file)
+	}
+	return err
+}
+
+func interruptedRow(file rename.InterruptedFile) row {
+	switch {
+	case file.Problem != "":
+		line := row{From: file.Current, To: file.Original, Status: statusBlocked, Message: file.Problem}
+		if file.Current == "" {
+			line.From, line.To = file.Original, ""
+		}
+		return line
+	case file.Current == "":
+		return row{From: file.Original, Status: statusMissing, Message: "the file no longer exists"}
+	case file.Current == file.Original:
+		return row{From: file.Original, Status: statusUnchanged}
+	default:
+		return row{From: file.Current, To: file.Original, Status: statusReady}
+	}
+}
+
+func blockedRecovery(result *report) error {
+	if blocked := result.count(statusBlocked); blocked > 0 {
+		return fmt.Errorf("%d of %d file(s) cannot be put back now", blocked, len(result.Files))
+	}
 	return nil
 }
 

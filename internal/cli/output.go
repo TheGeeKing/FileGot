@@ -39,8 +39,12 @@ const (
 	statusReady     = "ready"
 	statusDone      = "done"
 	statusUnchanged = "unchanged"
-	// statusBlocked is a file that cannot be reverted.
+	// statusMetadata is a file that has its name but lacks metadata or its date.
+	statusMetadata = "metadata"
+	// statusBlocked is a file that cannot be put back, and statusMissing one that
+	// is gone, which recover passes over.
 	statusBlocked = "blocked"
+	statusMissing = "missing"
 )
 
 // finish marks the planned files as done.
@@ -87,7 +91,7 @@ func (session *session) write(result *report, err error) {
 		}
 	}
 	if err == nil {
-		switch planned := result.count(statusReady); {
+		switch planned := result.count(statusReady) + result.count(statusMetadata); {
 		case result.Applied:
 			fmt.Fprintf(&text, "%s: changed %d file(s).\n", result.Command, result.count(statusDone))
 		case planned > 0:
@@ -118,7 +122,9 @@ func (session *session) writeJSON(result report) {
 	encoder := json.NewEncoder(session.env.Stdout)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
-	_ = encoder.Encode(result)
+	if err := encoder.Encode(result); err != nil {
+		session.outputErr = err
+	}
 }
 
 // print writes text for people. Names and messages from elsewhere cannot send
@@ -130,7 +136,9 @@ func (session *session) print(output io.Writer, text string) {
 		}
 		return character
 	}, session.redact(text))
-	_, _ = io.WriteString(output, text)
+	if _, err := io.WriteString(output, text); err != nil {
+		session.outputErr = err
+	}
 }
 
 func oneLine(text string) string {
