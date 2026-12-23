@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ type Settings struct {
 	EpisodeTemplate        string
 	MovieLibrary           string
 	TVLibrary              string
+	SpecialsFolder         string // one of media.SpecialsFolders
 	ScanSubfolders         bool
 	AutoMatch              bool
 	IncludeSpecials        bool
@@ -75,6 +77,7 @@ func Defaults() Settings {
 		EpisodePattern:         episode,
 		MovieTemplate:          defaultMovieTemplate,
 		EpisodeTemplate:        defaultEpisodeTemplate,
+		SpecialsFolder:         media.DefaultSpecialsFolder,
 		ScanSubfolders:         true,
 		AutoMatch:              true,
 		IncludeSpecials:        true,
@@ -122,6 +125,7 @@ func (store *Store) Load() Settings {
 		EpisodeTemplate:        prefs.StringWithFallback("naming.advanced.episode", defaults.EpisodeTemplate),
 		MovieLibrary:           prefs.String("library.movie"),
 		TVLibrary:              prefs.String("library.tv"),
+		SpecialsFolder:         configuredSpecialsFolder(prefs.String("library.specials_folder")),
 		ScanSubfolders:         prefs.BoolWithFallback("behavior.scan_subfolders", defaults.ScanSubfolders),
 		AutoMatch:              prefs.BoolWithFallback("behavior.auto_match", defaults.AutoMatch),
 		IncludeSpecials:        prefs.BoolWithFallback("behavior.include_specials", defaults.IncludeSpecials),
@@ -159,6 +163,15 @@ func configuredMediaInfo(value string) string {
 	return value
 }
 
+// configuredSpecialsFolder replaces a missing or unknown stored name, which must
+// never become part of a path.
+func configuredSpecialsFolder(value string) string {
+	if slices.Contains(media.SpecialsFolders(), value) {
+		return value
+	}
+	return media.DefaultSpecialsFolder
+}
+
 func (store *Store) Validate(value Settings) error {
 	if strings.TrimSpace(value.TMDBToken) == "" {
 		return fmt.Errorf("TMDB Read Access Token is required")
@@ -175,6 +188,9 @@ func validateValues(value Settings) error {
 		if root := value.LibraryRoot(kind); root != "" && !filepath.IsAbs(root) {
 			return fmt.Errorf("library folders must be absolute paths, such as D:\\Movies")
 		}
+	}
+	if !slices.Contains(media.SpecialsFolders(), value.SpecialsFolder) {
+		return fmt.Errorf("specials folder must be one of %s", strings.Join(media.SpecialsFolders(), ", "))
 	}
 	switch value.NamingMode {
 	case NamingSimple:
@@ -215,6 +231,7 @@ func (store *Store) write(value Settings) {
 	prefs.SetString("naming.advanced.episode", value.EpisodeTemplate)
 	prefs.SetString("library.movie", value.LibraryRoot(media.Movie))
 	prefs.SetString("library.tv", value.LibraryRoot(media.Episode))
+	prefs.SetString("library.specials_folder", value.SpecialsFolder)
 	prefs.SetBool("behavior.scan_subfolders", value.ScanSubfolders)
 	prefs.SetBool("behavior.auto_match", value.AutoMatch)
 	prefs.SetBool("behavior.include_specials", value.IncludeSpecials)

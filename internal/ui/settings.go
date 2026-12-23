@@ -167,6 +167,8 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 	tvLibrary := widget.NewEntry()
 	tvLibrary.SetPlaceHolder("Blank: do not organize TV episodes")
 	tvLibrary.SetText(current.TVLibrary)
+	specialsFolder := widget.NewSelect(media.SpecialsFolders(), nil)
+	specialsFolder.SetSelected(current.SpecialsFolder)
 	browse := func(target *widget.Entry) *widget.Button {
 		return widget.NewButton("Browse", func() {
 			dialog.ShowFolderOpen(func(uri fyne.ListableURI, err error) {
@@ -266,6 +268,7 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 			NamingMode:          mode, MoviePattern: simpleMovie, EpisodePattern: simpleEpisode,
 			MovieTemplate: advancedMovie, EpisodeTemplate: advancedEpisode,
 			MovieLibrary: movieLibrary.Text, TVLibrary: tvLibrary.Text,
+			SpecialsFolder: specialsFolder.Selected,
 			ScanSubfolders: scanSubfolders.Checked, AutoMatch: autoMatch.Checked,
 			IncludeSpecials: includeSpecials.Checked,
 			ConfirmRename:   confirmRename.Checked, IgnoreHidden: ignoreHidden.Checked,
@@ -376,6 +379,7 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 	mediaInfoExecutable.OnChanged = func(string) { refreshValidation() }
 	movieLibrary.OnChanged = func(string) { refreshValidation() }
 	tvLibrary.OnChanged = func(string) { refreshValidation() }
+	specialsFolder.OnChanged = func(string) { refreshValidation() }
 	scanSubfolders.OnChanged = func(bool) { refreshValidation() }
 	autoMatch.OnChanged = func(bool) { refreshValidation() }
 	includeSpecials.OnChanged = func(bool) { refreshValidation() }
@@ -501,6 +505,7 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 		widget.NewForm(
 			widget.NewFormItem("Movie library", container.NewBorder(nil, nil, nil, browse(movieLibrary), movieLibrary)),
 			widget.NewFormItem("TV library", container.NewBorder(nil, nil, nil, browse(tvLibrary), tvLibrary)),
+			widget.NewFormItem("Specials folder", specialsFolder),
 		),
 		libraryHelp,
 	))
@@ -551,6 +556,7 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 		presetSelect.Enable()
 		movieLibrary.SetText(defaults.MovieLibrary)
 		tvLibrary.SetText(defaults.TVLibrary)
+		specialsFolder.SetSelected(defaults.SpecialsFolder)
 		scanSubfolders.SetChecked(defaults.ScanSubfolders)
 		autoMatch.SetChecked(defaults.AutoMatch)
 		includeSpecials.SetChecked(defaults.IncludeSpecials)

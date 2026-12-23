@@ -43,6 +43,7 @@ var profileKeys = map[string]bool{
 	"behavior.sort_matched_by_status":           true,
 	"behavior.write_embedded_metadata":          true,
 	"library.movie":                             true,
+	"library.specials_folder":                   true,
 	"library.tv":                                true,
 	"mediainfo.executable":                      true,
 	"naming.advanced.episode":                   true,

@@ -20,6 +20,10 @@ _Avoid_: Fuzzy match
 An episode pairing fallback that treats the first numeric filename segment as an episode number. It applies only when that number identifies exactly one unpaired expected episode and exactly one local file.
 _Avoid_: Release code parsing
 
+**Special**:
+An episode of a show's season 0, TMDB's list of specials. Season 0 is a known season, not a missing one. A special whose episode number is unknown is resolved in Review or by episode pairing, and never pairs automatically with a regular episode.
+_Avoid_: Extra, bonus, featurette
+
 **Show-wide episode number**:
 An ordinal that identifies an episode by its position across a show's regular seasons, such as `E66` or a bare filename `66`. It is a lookup key that resolves to canonical season-and-episode coordinates; it is not retained as the episode's naming position. Specials are excluded.
 _Avoid_: Absolute output order
