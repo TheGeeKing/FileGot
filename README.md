@@ -104,10 +104,12 @@ with another `schema_version`, or with missing, unknown, or invalid settings,
 and changes nothing in that case.
 
 Library folders are exported as they are. An import clears a folder path that
-belongs to another operating system and reports one that does not exist here. If
+belongs to another operating system and reports one that does not exist here or
+is on a network share, without contacting the server. If
 the profile names a custom MediaInfo program, which FileGot would run, the import
-shows its full path and uses it only if you accept. One that is missing or on a
-network share is never used.
+shows its full path and uses it only if you accept. One that is missing, or at a
+network address such as `\\server\share`, is never used; a mapped drive counts as
+a drive of this computer.
 
 Profiles are stored in `FileGot/profiles.json` in your user configuration
 folder; the active one stays in the application preferences.

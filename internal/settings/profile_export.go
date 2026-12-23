@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -200,8 +201,13 @@ func adaptLibraries(value Settings) (Settings, []string) {
 	}{{"movie", &value.MovieLibrary}, {"TV", &value.TVLibrary}} {
 		path := strings.TrimSpace(*library.path)
 		switch {
-		case path == "" || isNetworkPath(path):
-		case !filepath.IsAbs(path):
+		case path == "":
+		case isNetworkShare(path):
+			// Do not contact the server: the file may come from someone else.
+			notes = append(notes, fmt.Sprintf(
+				"The %s library %s is on the network. Organize will move files there: change it in Settings if you do not know it.",
+				library.kind, path))
+		case !isLocalPath(path):
 			notes = append(notes, fmt.Sprintf(
 				"The %s library %s is not a folder of this system and was left blank.", library.kind, path))
 			*library.path = ""
@@ -215,9 +221,18 @@ func adaptLibraries(value Settings) (Settings, []string) {
 	return value, notes
 }
 
-// isNetworkPath reports whether looking at path would contact a server.
-func isNetworkPath(path string) bool {
-	return strings.HasPrefix(filepath.ToSlash(filepath.VolumeName(path)), "//")
+// isLocalPath reports whether path is absolute and on a drive. Windows has many
+// ways to name a server, such as \\server and \??\UNC\server, so there only a
+// drive letter is accepted.
+func isLocalPath(path string) bool {
+	volume := filepath.VolumeName(path)
+	return filepath.IsAbs(path) && (runtime.GOOS != "windows" || len(volume) == 2 && volume[1] == ':')
+}
+
+// isNetworkShare recognizes the usual \\server\share on Windows.
+func isNetworkShare(path string) bool {
+	volume := filepath.ToSlash(filepath.VolumeName(path))
+	return strings.HasPrefix(volume, "//") && !strings.HasPrefix(volume, "//?") && !strings.HasPrefix(volume, "//.")
 }
 
 func isFolder(path string) bool {
@@ -226,14 +241,16 @@ func isFolder(path string) bool {
 }
 
 // findProgram returns the full path of a program, or blank if it cannot run or
-// is on a network share.
+// is not on a drive. Mapped network drives count as drives.
 func findProgram(configured string) string {
 	configured = strings.TrimSpace(configured)
-	if configured == "" || isNetworkPath(configured) {
+	isCommand := !strings.ContainsAny(configured, `/\:`)
+	// Checked before looking: that alone would contact a server.
+	if configured == "" || !isCommand && !isLocalPath(configured) {
 		return ""
 	}
 	program, err := exec.LookPath(configured)
-	if err != nil || !filepath.IsAbs(program) || isNetworkPath(program) {
+	if err != nil || !isLocalPath(program) {
 		return ""
 	}
 	return program

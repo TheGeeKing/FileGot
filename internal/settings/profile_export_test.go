@@ -203,6 +203,26 @@ func TestImportAdaptsPathsOfAnotherMachine(t *testing.T) {
 	}
 }
 
+func TestImportMentionsNetworkLibraries(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("network paths are ordinary folders on this system")
+	}
+	profiles, store, _ := newProfiles(t)
+	document := edited(t, exportProfile(t, profiles, profiles.ActiveID()), func(_, settings map[string]any) {
+		settings["library.movie"] = `\\server.invalid\share\Movies`
+		settings["library.tv"] = `\??\UNC\localhost\c$\Windows`
+	})
+	_, notes := importAndSwitch(t, profiles, document)
+	got := store.Load()
+	if got.MovieLibrary != `\\server.invalid\share\Movies` || got.TVLibrary != "" {
+		t.Fatalf("libraries = %q, %q", got.MovieLibrary, got.TVLibrary)
+	}
+	if !strings.Contains(notes, `\\server.invalid\share\Movies is on the network`) ||
+		!strings.Contains(notes, `\??\UNC\localhost\c$\Windows is not a folder`) {
+		t.Fatalf("notes = %s", notes)
+	}
+}
+
 // An imported file may come from someone else, and FileGot runs this program.
 func TestImportRunsAProgramOnlyIfAccepted(t *testing.T) {
 	profiles, store, _ := newProfiles(t)
@@ -218,6 +238,11 @@ func TestImportRunsAProgramOnlyIfAccepted(t *testing.T) {
 		{"MediaInfo.exe", program}, // the full path is what the user accepts
 		{filepath.Join(t.TempDir(), "missing.exe"), ""},
 		{`\\server\share\MediaInfo.exe`, ""},
+		{`\??\UNC\localhost\c$\Windows\System32\cmd.exe`, ""},
+		{`/??/UNC/localhost/c$/Windows/System32/cmd.exe`, ""},
+		{`\\?\UNC\localhost\c$\Windows\System32\cmd.exe`, ""},
+		{`\??\C:\Windows\System32\cmd.exe`, ""},
+		{`C:cmd.exe`, ""},
 	} {
 		document := edited(t, source, func(_, settings map[string]any) {
 			settings["library.movie"] = ""
