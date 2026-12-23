@@ -259,6 +259,20 @@ func TestTVmazeIDsAreNotWrittenAsTMDBIDs(t *testing.T) {
 	}
 }
 
+func TestTVmazeMatchClearsWhatOnlyTMDBHas(t *testing.T) {
+	want := metadata.WriteFields{
+		OriginalTitle: true, LawRating: true, Directors: true, Writers: true, Actors: true, TMDBID: true,
+	}
+	for provider, want := range map[media.Provider]metadata.WriteFields{
+		media.ProviderTVmaze: want, media.ProviderTMDB: {},
+	} {
+		file := media.File{Candidate: media.Candidate{Provider: provider, ID: 180, Kind: media.Episode, Title: "Firefly"}}
+		if got := embeddedMetadata(file, metadata.AllWriteFields()).Cleared; got != want {
+			t.Errorf("%s clears %+v, want %+v", provider.Label(), got, want)
+		}
+	}
+}
+
 func TestOperationsRecordTheProvider(t *testing.T) {
 	application := newTestApplication(t)
 	options := application.settings.Load()

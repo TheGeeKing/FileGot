@@ -27,6 +27,11 @@ type Values struct {
 	Writers       []string
 	Actors        []string
 	IsEpisode     bool
+	// Cleared are the fields whose old value is removed from the container,
+	// because the source of these values never has them. Any other empty value
+	// leaves the old one alone. It covers the original title, the rating, the
+	// credits and the TMDB ID.
+	Cleared WriteFields
 }
 
 // WriteFields selects which Values are written into a container.
@@ -55,6 +60,14 @@ func AllWriteFields() WriteFields {
 func (values Values) Filtered(fields WriteFields) Values {
 	// Season 0 means specials, so no season has to be negative.
 	filtered := Values{IsEpisode: values.IsEpisode, Season: -1}
+	filtered.Cleared = WriteFields{
+		OriginalTitle: fields.OriginalTitle && values.Cleared.OriginalTitle,
+		LawRating:     fields.LawRating && values.Cleared.LawRating,
+		Directors:     fields.Directors && values.Cleared.Directors,
+		Writers:       fields.Writers && values.Cleared.Writers,
+		Actors:        fields.Actors && values.Cleared.Actors,
+		TMDBID:        fields.TMDBID && values.Cleared.TMDBID,
+	}
 	if fields.Title {
 		filtered.Title = values.Title
 	}
@@ -160,7 +173,7 @@ func (writer *Writer) Differs(path string, values Values) (bool, error) {
 		actual[strings.ToLower(key)] = value
 	}
 	for _, entry := range ffmpegMetadataEntries(values) {
-		if entry.value != "" && actual[entry.key] != entry.value {
+		if (entry.value != "" || entry.cleared) && actual[entry.key] != entry.value {
 			return true, nil
 		}
 	}
@@ -186,7 +199,8 @@ func (writer *Writer) writeMP4InPlace(path string, values Values) error {
 	args := []string{"-v", "error", "-y", "-i", path, "-map", "0", "-c", "copy", "-map_metadata", "0"}
 	args = append(args, "-movflags", "use_metadata_tags")
 	for _, entry := range ffmpegMetadataEntries(values) {
-		if entry.value != "" {
+		// ffmpeg removes a tag that is set to nothing.
+		if entry.value != "" || entry.cleared {
 			args = append(args, "-metadata", entry.key+"="+entry.value)
 		}
 	}
@@ -206,25 +220,30 @@ func (writer *Writer) writeMP4InPlace(path string, values Values) error {
 	return nil
 }
 
-func ffmpegMetadataEntries(values Values) []struct{ key, value string } {
+type ffmpegEntry struct {
+	key, value string
+	cleared    bool
+}
+
+func ffmpegMetadataEntries(values Values) []ffmpegEntry {
 	season := ""
 	if values.IsEpisode {
 		season = optionalSeason(values.Season)
 	}
-	return []struct{ key, value string }{
-		{"title", values.Title},
-		{"original_title", values.OriginalTitle},
-		{"date", values.Date},
-		{"show", values.Series},
-		{"season_number", season},
-		{"episode_sort", optionalInt(values.Episode)},
-		{"tmdb_id", optionalInt(values.TMDBID)},
-		{"synopsis", values.Overview},
-		{"genre", values.Genre},
-		{"rating", values.LawRating},
-		{"director", strings.Join(values.Directors, "; ")},
-		{"writer", strings.Join(values.Writers, "; ")},
-		{"artist", strings.Join(values.Actors, "; ")},
+	return []ffmpegEntry{
+		{"title", values.Title, false},
+		{"original_title", values.OriginalTitle, values.Cleared.OriginalTitle},
+		{"date", values.Date, false},
+		{"show", values.Series, false},
+		{"season_number", season, false},
+		{"episode_sort", optionalInt(values.Episode), false},
+		{"tmdb_id", optionalInt(values.TMDBID), values.Cleared.TMDBID},
+		{"synopsis", values.Overview, false},
+		{"genre", values.Genre, false},
+		{"rating", values.LawRating, values.Cleared.LawRating},
+		{"director", strings.Join(values.Directors, "; "), values.Cleared.Directors},
+		{"writer", strings.Join(values.Writers, "; "), values.Cleared.Writers},
+		{"artist", strings.Join(values.Actors, "; "), values.Cleared.Actors},
 	}
 }
 

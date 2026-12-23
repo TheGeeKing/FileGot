@@ -44,9 +44,11 @@ search. Movies always use TMDB.
 - `{provider}` (`tmdb` or `tvmaze`) and `{provider_id}` work in both naming modes
   for every match. `{tmdb_id}` and `{tmdbid}` give an error for a TVmaze match.
 - TVmaze has no translations and does not number specials.
-- For now, embedded metadata of a TVmaze match leaves the actors, directors,
-  writers, content rating and TMDB ID empty. TVmaze does list cast and crew, but
-  loading them would take more requests from its rate limit.
+- For now, embedded metadata of a TVmaze match has no actors, directors, writers,
+  content rating, original title or TMDB ID. Writing it removes old values of
+  those fields from the file, if they are enabled in the settings, since they
+  describe another match. TVmaze does list cast and crew, but loading them would
+  take more requests from its rate limit.
 
 ## Build
 

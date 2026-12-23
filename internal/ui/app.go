@@ -2293,6 +2293,12 @@ func embeddedMetadata(file media.File, fields metadata.WriteFields) metadata.Val
 		values.TMDBID = candidate.EpisodeTMDBID
 		values.IsEpisode = true
 	}
+	if candidate.Provider != media.ProviderTMDB {
+		// Only TMDB matches have these, so old ones describe another match.
+		values.Cleared = metadata.WriteFields{
+			OriginalTitle: true, LawRating: true, Directors: true, Writers: true, Actors: true, TMDBID: true,
+		}
+	}
 	return values.Filtered(fields)
 }
 
