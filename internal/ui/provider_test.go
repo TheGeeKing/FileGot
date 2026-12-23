@@ -50,6 +50,8 @@ func useTVmazeFixture(t *testing.T, application *Application) {
 		switch request.URL.Path {
 		case "/search/shows":
 			_, _ = io.WriteString(writer, `[{"show":`+show+`}]`)
+		case "/shows/180/akas":
+			_, _ = io.WriteString(writer, `[{"name":"Lucciola"}]`)
 		case "/shows/180":
 			_, _ = io.WriteString(writer, show)
 		case "/shows/180/episodes":
@@ -167,6 +169,23 @@ func TestReviewLooksUpAnIDOfTheChosenProvider(t *testing.T) {
 	reviewEntry(t, application, "TVmaze ID").SetText("180")
 	if got := searchAndSelect(t, application); got.Proposed != "Firefly - S01E01 - The Train Job.mkv" {
 		t.Errorf("reviewed file = %s %q (%s)", got.Status, got.Proposed, got.Message)
+	}
+}
+
+func TestReviewAppliesToFilesNamedByAnAliasOfTheChoice(t *testing.T) {
+	application := newTVmazeApplication(t)
+	application.files = []media.File{localFile("a", "Unknown S01E01.mkv"), localFile("a", "Lucciola S01E02.mkv")}
+	for index := range application.files {
+		file := &application.files[index]
+		file.Parsed, file.Status = media.Parse(file.Path), media.Unmatched
+	}
+	application.selected, application.selectedRows = 0, map[int]bool{0: true}
+	application.reviewSelected()
+	if got := searchAndSelect(t, application); got.Proposed != "Firefly - S01E01 - The Train Job.mkv" {
+		t.Errorf("reviewed file = %s %q (%s)", got.Status, got.Proposed, got.Message)
+	}
+	if got := application.files[1]; got.Proposed != "Firefly - S01E02 - Bushwhacked.mkv" {
+		t.Errorf("related file = %s %q (%s)", got.Status, got.Proposed, got.Message)
 	}
 }
 

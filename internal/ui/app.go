@@ -1609,6 +1609,8 @@ func (application *Application) reviewSelected() {
 	candidates := reviewCandidates(file.Candidates)
 	// reviewed carries the episode numbers entered in the manual search to Resolve.
 	reviewed := file.Parsed
+	// searched are the titles that candidates were searched with.
+	searched := append(media.ParentHints(file.Path), file.Parsed)
 	selected := -1
 	message := widget.NewLabel(fmt.Sprintf("Select the best match for %q.", file.Parsed.Query))
 	message.Wrapping = fyne.TextWrapWord
@@ -1669,17 +1671,20 @@ func (application *Application) reviewSelected() {
 			return
 		}
 		input := append([]media.File(nil), application.files...)
-		indices := []int{index}
-		if selectedCandidate.Kind == media.Episode && file.Parsed.Kind == media.Episode {
-			indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
-		}
-		input[index].Parsed = reviewed
+		parsed := reviewed
 		if selectedCandidate.Kind == media.Movie {
-			input[index].Parsed = media.Parsed{Kind: media.Movie, Query: file.Parsed.Query, Year: file.Parsed.Year}
+			parsed = media.Parsed{Kind: media.Movie, Query: file.Parsed.Query, Year: file.Parsed.Year}
 		}
+		offered, titles := candidates, searched
 		message.SetText("Loading metadata…")
 		application.tasks.Go(func() {
 			engine := application.matcher(options)
+			indices := []int{index}
+			if selectedCandidate.Kind == media.Episode && file.Parsed.Kind == media.Episode {
+				selectedCandidate = engine.WithAliases(reviewCtx, selectedCandidate, offered, titles)
+				indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
+			}
+			input[index].Parsed = parsed
 			resolved := engine.ResolveGroup(reviewCtx, input, indices, selectedCandidate, options)
 			if resolved[index].Status != media.Ready {
 				resolved[index].Parsed = file.Parsed
@@ -1814,6 +1819,10 @@ func (application *Application) reviewSelected() {
 					return
 				}
 				candidates = reviewCandidates(found)
+				searched = nil // an ID names its show without a title
+				if id == 0 {
+					searched = []media.Parsed{parsed}
+				}
 				selected = -1
 				candidateList.UnselectAll()
 				candidateList.Refresh()

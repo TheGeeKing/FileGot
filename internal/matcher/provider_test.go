@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -93,11 +94,13 @@ func newProviderFixture(t *testing.T, token string) *providerFixture {
 		"/search/shows?firefli":     `[{"show":` + firefly + `}]`,
 		"/shows/180/akas":           `[{"name":"Светлячок","country":null}]`,
 		"/search/shows?светлячок":   `[{"show":` + firefly + `},{"show":{"id":9,"name":"Firefly Lane"}}]`,
-		"/shows/9/akas":             `[{"name":"Shared Name"}]`,
+		"/shows/9/akas":             `[{"name":"Shared Name"},{"name":"Two Years"}]`,
 		"/search/shows?shared name": `[{"show":{"id":9,"name":"Firefly Lane"}},{"show":{"id":10,"name":"Other"}}]`,
-		"/shows/10/akas":            `[{"name":"Shared name"}]`,
+		"/shows/10/akas":            `[{"name":"Shared name"},{"name":"Two Years"}]`,
 		"/search/shows?half known":  `[{"show":{"id":11,"name":"One"}},{"show":{"id":12,"name":"Two"}}]`,
 		"/shows/11/akas":            `[{"name":"Half Known"}]`,
+		"/search/shows?two years": `[{"show":{"id":9,"name":"Firefly Lane","premiered":"2021-02-03"}},
+			{"show":{"id":10,"name":"Other","premiered":"2021-05-06"}},{"show":{"id":13,"name":"Old","premiered":"1990-01-01"}}]`,
 	})
 	fixture.engine = New(
 		tmdb.NewWithHTTPClient(token, first.URL, first.Client()),
@@ -170,6 +173,8 @@ func TestUncertainTVmazeResultsNeedReview(t *testing.T) {
 		{"approximate title", "Firefli.S01E01.mkv"},
 		{"alias of two shows", "Shared.Name.S01E01.mkv"},
 		{"aliases partly unavailable", "Half.Known.S01E01.mkv"},
+		{"alias of two shows of that year", "Two.Years.2021.S01E01.mkv"},
+		{"alias of a show of another year", "Светлячок.1990.S01E01.mkv"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := newProviderFixture(t, "token")
@@ -202,6 +207,56 @@ func TestTVmazeAliasIsAnExactTitle(t *testing.T) {
 	got := matchPath(fixture, tvmazeOptions(), "Светлячок.S01E01.mkv")
 	if want := "Firefly - S01E01 - The Train Job.mkv"; got.Status != media.Ready || got.Proposed != want {
 		t.Errorf("match = %s %q (%s), want %q", got.Status, got.Proposed, got.Message, want)
+	}
+}
+
+func TestAliasesOfAnotherYearAreNotLoaded(t *testing.T) {
+	fixture := newProviderFixture(t, "")
+	got := matchPath(fixture, tvmazeOptions(), "Светлячок.2002.S01E01.mkv")
+	if want := "Firefly - S01E01 - The Train Job.mkv"; got.Status != media.Ready || got.Proposed != want {
+		t.Errorf("match = %s %q (%s), want %q", got.Status, got.Proposed, got.Message, want)
+	}
+	// The search, the aliases of one of its two shows, and the episodes.
+	if calls := fixture.tvmaze.Load(); calls != 3 {
+		t.Errorf("TVmaze received %d requests, want 3", calls)
+	}
+}
+
+func TestManualSearchLoadsAliasesOnlyForTheChoice(t *testing.T) {
+	fixture := newProviderFixture(t, "")
+	ctx := context.Background()
+	parsed := media.Parsed{Kind: media.Episode, Query: "Светлячок"}
+	found, err := fixture.engine.Search(ctx, parsed, tvmazeOptions())
+	if err != nil || len(found) != 2 || fixture.tvmaze.Load() != 1 {
+		t.Fatalf("found %d shows, %v with %d requests; want 2 with 1", len(found), err, fixture.tvmaze.Load())
+	}
+	choice := fixture.engine.WithAliases(ctx, found[0], found, []media.Parsed{parsed})
+	if fixture.tvmaze.Load() != 2 {
+		t.Errorf("the choice took %d requests, want 1", fixture.tvmaze.Load()-1)
+	}
+	files := []media.File{
+		parsedFile("Show", "Unknown S01E01.mkv"), parsedFile("Show", "Светлячок S01E02.mkv"),
+		parsedFile("Show", "Another S01E03.mkv"),
+	}
+	if got := EpisodeGroupIndices(files, 0, choice); !slices.Equal(got, []int{0, 1}) {
+		t.Errorf("the choice applies to %v, want 0 and 1", got)
+	}
+
+	for name, tt := range map[string]struct {
+		choice   media.Candidate
+		searched []media.Parsed
+	}{
+		"exact title among the results": {found[1], []media.Parsed{{Kind: media.Episode, Query: "Firefly"}}},
+		"looked up by ID":               {found[1], nil},
+		"already loaded":                {choice, []media.Parsed{parsed}},
+		"another provider":              {media.Candidate{ID: 5, Kind: media.Episode}, []media.Parsed{parsed}},
+	} {
+		if got := fixture.engine.WithAliases(ctx, tt.choice, found, tt.searched); !slices.Equal(got.Aliases, tt.choice.Aliases) {
+			t.Errorf("%s: aliases = %q", name, got.Aliases)
+		}
+	}
+	if fixture.tvmaze.Load() != 2 || fixture.tmdb.Load() != 0 {
+		t.Error("a choice that needs no aliases makes requests")
 	}
 }
 

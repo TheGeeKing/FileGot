@@ -192,6 +192,7 @@ func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, op
 	return refreshed
 }
 
+// Search returns the titles that a provider finds, without their aliases.
 func (matcher *Matcher) Search(ctx context.Context, parsed media.Parsed, options settings.Settings) ([]media.Candidate, error) {
 	switch parsed.Kind {
 	case media.Movie:
@@ -438,6 +439,7 @@ func (matcher *Matcher) searchEpisodeGroup(
 		if !done {
 			withLimit(ctx, semaphore, func() {
 				result.candidates, result.err = matcher.Search(ctx, parsed, options)
+				matcher.addAliases(ctx, parsed, result.candidates, options)
 			})
 			searched[key] = result
 		}
@@ -943,11 +945,15 @@ func candidateMatches(parsed media.Parsed, candidate media.Candidate) bool {
 	}
 	titleMatches := normalize(candidate.Title) == query || normalize(candidate.OriginalTitle) == query ||
 		slices.ContainsFunc(candidate.Aliases, func(alias string) bool { return normalize(alias) == query })
+	return titleMatches && yearMatches(parsed, candidate)
+}
+
+func yearMatches(parsed media.Parsed, candidate media.Candidate) bool {
 	year := candidate.Year
 	if parsed.Kind == media.Episode {
 		year = candidate.SeriesYear
 	}
-	return titleMatches && (parsed.Year == 0 || year == parsed.Year)
+	return parsed.Year == 0 || year == parsed.Year
 }
 
 func normalize(value string) string {

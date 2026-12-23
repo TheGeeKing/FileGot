@@ -3,6 +3,7 @@ package matcher
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -49,23 +50,38 @@ func searchShows(
 	for _, result := range results {
 		candidates = append(candidates, showCandidate(result, parsed, options))
 	}
-	if source, ok := provider.(aliasSource); ok {
-		addAliases(ctx, source, parsed, candidates)
-	}
 	return candidates, nil
 }
 
-// addAliases completes candidates with their other names when none has the
-// wanted title, since that takes a request for each of them. It adds all or
-// none: an alias only settles a match if no other show is known to share it.
-func addAliases(ctx context.Context, source aliasSource, parsed media.Parsed, candidates []media.Candidate) {
-	aliases := make([][]string, len(candidates))
-	for _, candidate := range candidates {
-		if candidateMatches(parsed, candidate) {
-			return
-		}
+// aliasSource returns the selected TV provider if its shows have aliases.
+func (matcher *Matcher) aliasSource(wanted media.Provider) (aliasSource, bool) {
+	provider, err := matcher.tvProvider(wanted)
+	if err != nil {
+		return nil, false
 	}
+	source, ok := provider.(aliasSource)
+	return source, ok
+}
+
+// addAliases completes the candidates of an automatic search for parsed with
+// their other names when none has the wanted title, since that takes a request
+// for each of them. It leaves out shows of another year than the wanted one,
+// which no alias can make a match. It adds the rest all or none: an alias only
+// settles a match if no other show is known to share it.
+func (matcher *Matcher) addAliases(
+	ctx context.Context, parsed media.Parsed, candidates []media.Candidate, options settings.Settings,
+) {
+	source, ok := matcher.aliasSource(options.TVProvider)
+	if !ok || slices.ContainsFunc(candidates, func(candidate media.Candidate) bool {
+		return candidateMatches(parsed, candidate)
+	}) {
+		return
+	}
+	aliases := make([][]string, len(candidates))
 	for index, candidate := range candidates {
+		if !yearMatches(parsed, candidate) {
+			continue
+		}
 		var err error
 		if aliases[index], err = source.ShowAliases(ctx, candidate.ID); err != nil {
 			return
@@ -74,6 +90,30 @@ func addAliases(ctx context.Context, source aliasSource, parsed media.Parsed, ca
 	for index := range candidates {
 		candidates[index].Aliases = aliases[index]
 	}
+}
+
+// WithAliases completes the show chosen in Review with its other names, which
+// EpisodeGroupIndices compares with related files. searched are the titles that
+// led to candidates. Like in an automatic search, aliases only count if none of
+// the candidates has such a title. The choice stays as it is if they fail to load.
+func (matcher *Matcher) WithAliases(
+	ctx context.Context, choice media.Candidate, candidates []media.Candidate, searched []media.Parsed,
+) media.Candidate {
+	source, ok := matcher.aliasSource(choice.Provider)
+	if !ok || choice.Kind != media.Episode || len(choice.Aliases) > 0 || len(searched) == 0 {
+		return choice
+	}
+	for _, parsed := range searched {
+		if slices.ContainsFunc(candidates, func(candidate media.Candidate) bool {
+			return candidateMatches(parsed, candidate)
+		}) {
+			return choice
+		}
+	}
+	if aliases, err := source.ShowAliases(ctx, choice.ID); err == nil {
+		choice.Aliases = aliases
+	}
+	return choice
 }
 
 // linker is a provider that links its shows to other databases.
