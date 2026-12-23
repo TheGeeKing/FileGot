@@ -1654,8 +1654,11 @@ func (application *Application) startMatch() {
 					application.clearSelection()
 				}
 				application.files = results
-				// Match leaves imported episodes as they are.
-				if !slices.ContainsFunc(results, func(file media.File) bool { return file.Imported }) {
+				// Match leaves imported episodes as they are, and a reviewed match
+				// that it could not refresh, with a message.
+				if !slices.ContainsFunc(results, func(file media.File) bool {
+					return file.Imported || file.Reviewed.ID != 0 && file.Message != ""
+				}) {
 					application.filesFollow(profile, options)
 				}
 				application.setStatus(matchSummary(results))
@@ -2581,6 +2584,7 @@ func (application *Application) refreshProposedNames() error {
 			files[index].Message = ""
 		}
 	}
+	application.markMetadataPending(files)
 	application.files = files
 	return nil
 }
@@ -2603,7 +2607,7 @@ func (application *Application) canRename() bool {
 	if application.busy {
 		return false
 	}
-	return application.renameCandidateCount() > 0
+	return application.renameCandidateCount() > 0 || application.profileOutdated()
 }
 
 func (application *Application) renameCandidateCount() int {

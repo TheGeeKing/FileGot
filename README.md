@@ -115,12 +115,12 @@ new profile starts as a copy of the saved settings and becomes active. Use
 **Switch** to change to another one.
 
 - Every setting belongs to its profile except the TMDB token, which all profiles
-  share. The rename history, interrupted-rename recovery, and update checks are
-  shared too.
+  share. The rename history and interrupted-rename recovery are shared too.
 - Switching keeps your matches and imported episodes and renames them with the
   new profile's patterns. If the profile has another TV provider or language, or
   differs in **Prefer original titles**, FileGot asks first and then matches the
-  files again; choices made in **Review** and imported episodes are lost.
+  files again; choices made in **Review** and imported episodes are lost. It does
+  not switch if the files cannot be matched again, such as without a TMDB token.
 - If another FileGot window switches the profile, this one updates its names, or
   offers to match again, before it renames, organizes, or writes metadata.
 - Switching is refused during an operation or while a dialog is open in the main

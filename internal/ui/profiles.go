@@ -55,7 +55,11 @@ func (application *Application) profileChanged() bool {
 		return false
 	}
 	const title = "Profile Changed"
-	if titlesDiffer(application.filesSettings, options) && slices.ContainsFunc(application.files, hasMatch) {
+	if application.mustMatchAgain(options) {
+		if problem := application.matchAgainProblem(options); problem != "" {
+			dialog.ShowInformation(title, "The profile was switched in another window. "+problem, application.window)
+			return true
+		}
 		dialog.ShowConfirm(title, "The profile was switched in another window. "+matchAgainWarning+
 			"\n\nMatch the files again now?",
 			func(confirmed bool) {
@@ -74,6 +78,30 @@ func (application *Application) profileChanged() bool {
 	return true
 }
 
+// profileOutdated reports whether the names of local files are those of a
+// profile that another window has replaced.
+func (application *Application) profileOutdated() bool {
+	return application.profiles != nil && application.activeProfile() != application.filesProfile &&
+		slices.ContainsFunc(application.files, func(file media.File) bool {
+			return file.Path != "" && file.Candidate.ID != 0
+		})
+}
+
+// mustMatchAgain reports whether the matches have the wrong titles for options.
+func (application *Application) mustMatchAgain(options settings.Settings) bool {
+	return titlesDiffer(application.filesSettings, options) && slices.ContainsFunc(application.files, hasMatch)
+}
+
+// matchAgainProblem explains why files cannot be matched with options, if so.
+// Their current matches must then not be discarded.
+func (application *Application) matchAgainProblem(options settings.Settings) string {
+	if err := application.settings.Validate(options); err != nil {
+		return fmt.Sprintf("Its files have to be matched again, which is not possible yet: %v. "+
+			"Correct this in Settings or clear the list, then try again.", err)
+	}
+	return ""
+}
+
 const matchAgainWarning = "This profile uses another TV provider, or titles in another language or form. " +
 	"FileGot will match the files again: choices made in Review and imported episodes will be lost."
 
@@ -88,7 +116,9 @@ func (application *Application) openSettings(onProfiles bool) {
 		}
 	}
 	showSettings(application.app, application.settings, profiles, func() {
-		if id := application.activeProfile(); id == application.filesProfile {
+		// Saving only changes how existing matches are named, not their titles.
+		if id := application.activeProfile(); id == application.filesProfile &&
+			!slices.ContainsFunc(application.files, hasMatch) {
 			application.filesFollow(id, application.settings.Load())
 		}
 		application.refreshNames()
@@ -319,22 +349,28 @@ func exportProfile(window fyne.Window, profiles *settings.Profiles, profile sett
 func (application *Application) switchProfile(
 	window fyne.Window, name string, target settings.Settings, unsaved func() bool, activate func() error,
 ) {
-	matched := func() bool {
-		return titlesDiffer(application.filesSettings, target) && slices.ContainsFunc(application.files, hasMatch)
-	}
 	blocked := func() bool {
 		reason := application.switchBlocked()
+		if reason == "" && application.mustMatchAgain(target) {
+			reason = application.matchAgainProblem(target)
+		}
 		if reason != "" {
 			dialog.ShowInformation("Switch Profile", reason, window)
 		}
 		return reason != ""
 	}
-	apply := func() {
-		// Checked again after the prompt: an operation may have started meanwhile.
+	var confirm func()
+	apply := func(warned bool) {
+		// Checked again after the prompt: an operation may have started or files
+		// may have been matched meanwhile.
 		if blocked() {
 			return
 		}
-		rematch := matched()
+		rematch := application.mustMatchAgain(target)
+		if rematch && !warned {
+			confirm()
+			return
+		}
 		if err := activate(); err != nil {
 			dialog.ShowError(err, window)
 			return
@@ -353,34 +389,40 @@ func (application *Application) switchProfile(
 		}
 		if application.renamer.HasPendingRecovery() {
 			// Recovery moves files back, so the update waits for the answer.
-			application.offerRecoveryThen(update)
+			application.offerRecoveryThen(func() {
+				application.openSettings(true)
+				update()
+			})
 			return
 		}
 		application.openSettings(true)
 		update()
 	}
 
-	if blocked() {
-		return
+	confirm = func() {
+		var losses []string
+		rematch := application.mustMatchAgain(target)
+		if rematch {
+			losses = append(losses, matchAgainWarning)
+		}
+		if unsaved() {
+			losses = append(losses, "Unsaved changes in this window will be discarded.")
+		}
+		if len(losses) == 0 {
+			apply(false)
+			return
+		}
+		dialog.ShowConfirm("Switch Profile",
+			fmt.Sprintf("Switch to %q?\n\n%s", strings.TrimSpace(name), strings.Join(losses, "\n\n")),
+			func(confirmed bool) {
+				if confirmed {
+					apply(rematch)
+				}
+			}, window)
 	}
-	var losses []string
-	if matched() {
-		losses = append(losses, matchAgainWarning)
+	if !blocked() {
+		confirm()
 	}
-	if unsaved() {
-		losses = append(losses, "Unsaved changes in this window will be discarded.")
-	}
-	if len(losses) == 0 {
-		apply()
-		return
-	}
-	dialog.ShowConfirm("Switch Profile",
-		fmt.Sprintf("Switch to %q?\n\n%s", strings.TrimSpace(name), strings.Join(losses, "\n\n")),
-		func(confirmed bool) {
-			if confirmed {
-				apply()
-			}
-		}, window)
 }
 
 // switchBlocked explains why the profile cannot change now, if it cannot.
