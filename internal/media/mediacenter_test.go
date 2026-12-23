@@ -72,7 +72,7 @@ func assertLayout(t *testing.T, pattern string, candidate Candidate, want string
 	if name != path.Base(want) {
 		t.Errorf("name = %q, want %q", name, path.Base(want))
 	}
-	folders, err := AdvancedLibraryFolders(pattern, candidate)
+	folders, err := AdvancedLibraryFolders(pattern, candidate, DefaultSpecialsFolder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestMediaCenterRefusesMissingMetadata(t *testing.T) {
 			if name, err := FormatAdvanced(test.pattern, "a.mkv", test.candidate); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("FormatAdvanced() = %q, %v, want an error about %q", name, err, test.want)
 			}
-			if folders, err := AdvancedLibraryFolders(test.pattern, test.candidate); err == nil || !strings.Contains(err.Error(), test.want) {
+			if folders, err := AdvancedLibraryFolders(test.pattern, test.candidate, DefaultSpecialsFolder); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("AdvancedLibraryFolders() = %q, %v, want an error about %q", folders, err, test.want)
 			}
 		})

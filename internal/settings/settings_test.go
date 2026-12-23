@@ -24,6 +24,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	value.IncludeSpecials = false
 	value.MovieLibrary = filepath.Join(t.TempDir(), "Movies")
 	value.TVLibrary = filepath.Join(t.TempDir(), "TV")
+	value.SpecialsFolder = "Specials"
 	value.SortMatchedByStatus = true
 	value.WriteEmbeddedMetadata = true
 	value.SetFileDates = true
@@ -126,5 +127,57 @@ func TestMediaCenterTemplatesSurvivePresetFiles(t *testing.T) {
 	value.MovieTemplate = "{plex}{emby}"
 	if _, err := value.NamingPreset().Encode(); err == nil {
 		t.Fatal("a template with two layouts should be refused")
+	}
+}
+
+func TestMediaCentersChooseTheirOwnSpecialsFolder(t *testing.T) {
+	special := media.Candidate{ID: 2, Kind: media.Episode, Title: "Show", Season: 0, Episode: 1}
+	value := Defaults()
+	value.SpecialsFolder = "Specials"
+	for _, test := range []struct{ mode, template, want string }{
+		{NamingSimple, "{plex}", "Show/Specials"},
+		{NamingAdvanced, "{n} - {s00e00}", "Show/Specials"},
+		{NamingAdvanced, "{plex}", "Show/Season 00"},
+		{NamingAdvanced, "{emby}", "Show/Season 0"},
+	} {
+		value.NamingMode, value.EpisodeTemplate = test.mode, test.template
+		folders, err := value.LibraryFolders(special)
+		if got := strings.Join(folders, "/"); err != nil || got != test.want {
+			t.Errorf("%s %s: LibraryFolders() = %q, %v, want %q", test.mode, test.template, got, err, test.want)
+		}
+	}
+}
+
+func TestSpecialsFolder(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	store := NewStore(app.Preferences())
+
+	// Settings saved before the choice existed.
+	app.Preferences().SetString("tmdb.token", "token")
+	if got := store.Load().SpecialsFolder; got != "Season 00" {
+		t.Fatalf("specials folder = %q, want Season 00", got)
+	}
+
+	value := store.Load()
+	for _, folder := range []string{"Season 0", "Specials", "Season 00"} {
+		value.SpecialsFolder = folder
+		if err := store.Save(value); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.Load().SpecialsFolder; got != folder {
+			t.Errorf("specials folder = %q, want %q", got, folder)
+		}
+	}
+	for _, folder := range []string{"", "Extras", `..\Specials`} {
+		value.SpecialsFolder = folder
+		if err := store.Validate(value); err == nil {
+			t.Errorf("specials folder %q should fail validation", folder)
+		}
+	}
+
+	app.Preferences().SetString("library.specials_folder", `..\Extras`)
+	if got := store.Load().SpecialsFolder; got != "Season 00" {
+		t.Errorf("an unknown stored folder loads as %q, want Season 00", got)
 	}
 }

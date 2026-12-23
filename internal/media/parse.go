@@ -18,7 +18,7 @@ var (
 	bareEpisodePattern   = regexp.MustCompile(`^0*([1-9]\d{0,2})$`)
 	leadingMarkerPattern = regexp.MustCompile(`(?i)^((\d{1,2})x(\d{1,3})|e0*([1-9]\d{0,3}))(?:\b|[\s._-])([\s._]*-)?`)
 	yearPattern          = regexp.MustCompile(`(?:^|[\s._([{-])((?:19|20)\d{2})(?:$|[\s._)\]}-])`)
-	seasonFolderPattern  = regexp.MustCompile(`(?i)^(?:s(?:eason)?|saison)\s*(\d+)$`)
+	seasonFolderPattern  = regexp.MustCompile(`(?i)^(?:(?:s(?:eason)?|saison)\s*(\d+)|(?:(?:s(?:eason)?|saison)\s*0+\s+)?specials)$`)
 	bracketPattern       = regexp.MustCompile(`[\[\{][^\]\}]*[\]\}]`)
 	emptyParenPattern    = regexp.MustCompile(`\(\s*\)`)
 	idContainerPattern   = regexp.MustCompile(`\[[^\]]+\]|\{[^}]+\}|\([^)]*\)`)
@@ -74,7 +74,7 @@ func Parse(path string) Parsed {
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 
 	if found, ok := findMultiEpisode(base); ok {
-		query, year := filenameTitleAndYear(base[:found.start])
+		query, year := episodeTitleAndYear(base[:found.start], found.season)
 		query, year = parentFallback(path, query, year)
 		parsed := Parsed{
 			Kind: Episode, Query: query, Year: year, Season: found.season,
@@ -88,7 +88,7 @@ func Parse(path string) Parsed {
 
 	for _, pattern := range []*regexp.Regexp{seasonEpisodePattern, xEpisodePattern} {
 		if match := pattern.FindStringSubmatch(base); match != nil {
-			query, year := filenameTitleAndYear(match[1])
+			query, year := episodeTitleAndYear(match[1], atoi(match[2]))
 			query, year = parentFallback(path, query, year)
 			return Parsed{
 				Kind:    Episode,
@@ -101,6 +101,10 @@ func Parse(path string) Parsed {
 	}
 
 	if parsed, ok := parseLeadingEpisode(path, base); ok {
+		return parsed
+	}
+
+	if parsed, ok := parseSpecial(path, base); ok {
 		return parsed
 	}
 
@@ -127,9 +131,17 @@ func Parse(path string) Parsed {
 // E05, and takes the show from the folder.
 func parseLeadingEpisode(path, base string) (Parsed, bool) {
 	match := leadingMarkerPattern.FindStringSubmatch(base)
+	season, inSeason := parentSeason(path)
 	hints := ParentHints(path)
+	if match == nil || len(hints) == 0 && !inSeason {
+		return Parsed{}, false
+	}
+	var show Parsed // unknown above a season folder without a parent
+	if len(hints) > 0 {
+		show = hints[0]
+	}
 	// A number that starts the title of the folder is a title, as in 10x10.
-	if match == nil || len(hints) == 0 || startsWithWord(hints[0].Query, match[1]) {
+	if startsWithWord(show.Query, match[1]) {
 		return Parsed{}, false
 	}
 	if dashed := match[5] != ""; !dashed {
@@ -143,14 +155,13 @@ func parseLeadingEpisode(path, base string) (Parsed, bool) {
 		}
 	}
 
-	parsed := Parsed{Kind: Episode, Query: hints[0].Query, Year: hints[0].Year}
+	parsed := Parsed{Kind: Episode, Query: show.Query, Year: show.Year}
 	if match[4] == "" {
 		parsed.Season, parsed.Episode = atoi(match[2]), atoi(match[3])
 		return parsed, true
 	}
 
 	number := atoi(match[4])
-	season, inSeason := parentSeason(path)
 	several := multiEpisode{season: season, episodes: []int{number}}
 	parsed.MultiEpisode = several.continueFrom(base[len(match[1]):], false)
 	switch {
@@ -202,20 +213,28 @@ func identifierIn(name string) (Identifier, bool) {
 }
 
 // IsSeasonFolder reports whether a folder is named after a season alone, release
-// tags aside, as in Season 1 [1080p].
+// tags aside, as in Season 1 [1080p] or Specials.
 func IsSeasonFolder(folder string) bool {
 	return seasonFolderPattern.MatchString(trimAmbiguousTag(cleanTitle(filepath.Base(folder))))
 }
 
 func ParentHints(path string) []Parsed {
 	parent := filepath.Dir(filepath.Clean(path))
+	// Season 1/Specials and Specials/Season 1 are a level deeper.
+	if season, ok := parentSeason(path); ok && season == 0 && IsSeasonFolder(filepath.Dir(parent)) {
+		parent = filepath.Dir(parent)
+	}
 	hints := make([]Parsed, 0, 2)
 	for range 2 {
 		if parent == "." || parent == filepath.Dir(parent) {
 			break
 		}
-		name := cleanTitle(filepath.Base(parent))
-		if folder := trimAmbiguousTag(name); folder != "" && !IsSeasonFolder(parent) {
+		folderName := filepath.Base(parent)
+		if show, joined := joinedSpecialsShow(folderName); joined {
+			folderName = show
+		}
+		name := cleanTitle(folderName)
+		if folder := trimAmbiguousTag(name); folder != "" && !IsSeasonFolder(folderName) {
 			query, year := titleAndYear(name)
 			hints = append(hints, Parsed{Kind: Episode, Query: query, Year: year})
 		}
@@ -229,12 +248,19 @@ func startsWithWord(title, word string) bool {
 	return strings.EqualFold(first, word)
 }
 
-// parentSeason is the season of a file directly inside a season folder.
+// parentSeason is the season of a file directly inside a season folder, 0 for
+// Specials and for a season folder inside it.
 func parentSeason(path string) (int, bool) {
+	if holdsSpecials(filepath.Dir(path)) {
+		return 0, true
+	}
 	folder := trimAmbiguousTag(cleanTitle(filepath.Base(filepath.Dir(path))))
 	match := seasonFolderPattern.FindStringSubmatch(folder)
 	if match == nil {
 		return 0, false
+	}
+	if holdsSpecials(filepath.Dir(filepath.Dir(path))) {
+		return 0, true
 	}
 	return atoi(match[1]), true
 }

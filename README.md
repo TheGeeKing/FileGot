@@ -89,6 +89,7 @@ is. **Rename** never moves a file out of its folder.
 ```text
 Movies/Movie Title (Year)/Movie Title (Year).ext
 TV/Series Title (Year)/Season 01/Series Title - S01E02 - Episode Title.ext
+TV/Series Title (Year)/Season 00/Series Title - S00E01 - Special Title.ext
 ```
 
 ### Media center layouts
@@ -132,7 +133,7 @@ With `.id`, only the series folder changes:
   `TV Shows` root folder.
 - An unknown year or episode title is left out. A missing season number, episode
   number or ID is an error. Specials go in `Season 00`, or `Season 0`
-  with `{emby}`.
+  with `{emby}`, whatever the specials folder in **Settings → Library** is.
 - A file with episodes 1 to 3 is numbered `S01E01-E03`. Kodi reads such ranges
   from version 22 on.
 - Kodi reads IDs from version 21 on, if its scraper supports them.
@@ -150,6 +151,25 @@ Emby ([movies](https://emby.media/support/articles/Movie-Naming.html),
 [TV](https://emby.media/support/articles/TV-Naming.html)) and
 Jellyfin ([movies](https://jellyfin.org/docs/general/server/media/movies/),
 [TV](https://jellyfin.org/docs/general/server/media/shows/)).
+
+## Specials
+
+TV specials are TMDB's season 0. They are matched, imported, paired, named with
+the episode pattern, and reverted like any other episode. **Organize**
+puts them in `Season 00`, or in `Season 0` or `Specials` if you choose so in
+**Settings → Library**. FileGot recognizes:
+
+- `S00E01` and `0x01`
+- a numbered label set apart from the show title, such as
+  `Show - Special 1 - Title`, `Show Special 01`, or `Show.Specials.E03`
+- `E03`, `03`, or `Special 1` in a `Specials`, `Show - Specials`, `Season 0`, or
+  `S00` folder
+
+A special without a number, such as `Specials/Title.mkv` or
+`Show - Special - Title.mkv`, goes to **Review**, where you enter its episode
+number or choose a movie instead. Import Show can also pair it by its exact title. Elsewhere, `Special` is
+read as part of the title, as in `Special Victims Unit` or `Today's Special 2`. A file that holds both
+specials and regular episodes is not supported.
 
 ## Safety
 

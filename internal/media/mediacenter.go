@@ -144,8 +144,9 @@ func usedMediaCenter(compiled string) (string, error) {
 }
 
 // AdvancedLibraryFolders is LibraryFolders for a file named by an advanced
-// template: a media center helper anywhere in the template chooses the folders.
-func AdvancedLibraryFolders(pattern string, candidate Candidate) ([]string, error) {
+// template: a media center helper anywhere in the template chooses the folders,
+// also the one for specials.
+func AdvancedLibraryFolders(pattern string, candidate Candidate, specialsFolder string) ([]string, error) {
 	compiled, err := compileFileBotPattern(candidate.Kind, pattern)
 	if err != nil {
 		return nil, err
@@ -155,7 +156,7 @@ func AdvancedLibraryFolders(pattern string, candidate Candidate) ([]string, erro
 		return nil, err
 	}
 	if helper == "" {
-		return LibraryFolders(candidate)
+		return LibraryFolders(candidate, specialsFolder)
 	}
 	folders, _, err := mediaCenterLayout(helper, candidate)
 	return folders, err

@@ -2,10 +2,21 @@ package media
 
 import "fmt"
 
+// DefaultSpecialsFolder holds the specials of a show unless another of
+// SpecialsFolders is chosen.
+const DefaultSpecialsFolder = "Season 00"
+
+// SpecialsFolders returns the names that the folder of a show's specials can
+// have. The parser reads all of them as season 0.
+func SpecialsFolders() []string {
+	return []string{DefaultSpecialsFolder, "Season 0", "Specials"}
+}
+
 // LibraryFolders returns the folders, outermost first, that hold candidate below
 // its library root: "Title (Year)" for a movie, and "Series (Year)" then
-// "Season NN" for an episode. A year that is unknown is left out.
-func LibraryFolders(candidate Candidate) ([]string, error) {
+// "Season NN" for an episode, or specialsFolder for a special. A year that is
+// unknown is left out.
+func LibraryFolders(candidate Candidate, specialsFolder string) ([]string, error) {
 	name, err := libraryTitle(candidate, "")
 	if err != nil {
 		return nil, err
@@ -14,6 +25,9 @@ func LibraryFolders(candidate Candidate) ([]string, error) {
 	case Movie:
 		return []string{name}, nil
 	case Episode:
+		if candidate.Season == 0 {
+			return []string{name, specialsFolder}, nil
+		}
 		return []string{name, fmt.Sprintf("Season %02d", candidate.Season)}, nil
 	default:
 		return nil, fmt.Errorf("unsupported media kind %q", candidate.Kind)
