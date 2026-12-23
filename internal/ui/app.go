@@ -66,6 +66,7 @@ type Application struct {
 	client      *tmdb.Client
 
 	files           []media.File
+	folders         *media.Folders
 	table           *fileTable
 	empty           fyne.CanvasObject
 	status          *widget.Label
@@ -97,6 +98,7 @@ type Application struct {
 func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Application {
 	application := &Application{
 		app: app, window: app.NewWindow("FileGot"), settings: store, renamer: renamer,
+		folders:        media.NewFolders(),
 		metadataWriter: metadata.NewWriter(), updates: update.NewClient(),
 		executable: currentExecutable,
 		selected:   -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
@@ -840,14 +842,14 @@ func (application *Application) addPaths(paths []string) {
 func (application *Application) addPathsNow(paths []string) {
 	options := application.settings.Load()
 	discovered, err := media.Discover(paths, media.DiscoverOptions{
-		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden,
+		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden, Folders: application.folders,
 	})
 	if err != nil {
 		dialog.ShowError(err, application.window)
 		return
 	}
 
-	existing := media.NewPathSet()
+	existing := application.folders.NewPathSet()
 	for _, file := range application.files {
 		if file.Path != "" {
 			existing.Add(file.Path)

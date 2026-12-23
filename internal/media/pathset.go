@@ -1,12 +1,39 @@
 package media
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 )
+
+// fileID identifies a file or folder whichever path leads to it.
+type fileID struct {
+	volume uint64
+	index  uint64
+}
+
+// Folders remembers the identity of each folder from when it was last scanned,
+// so that comparing files already listed needs no access to their drive, which
+// may be offline by then.
+type Folders struct {
+	ids      map[string]fileID
+	identify func(path string) (fileID, error)
+}
+
+func NewFolders() *Folders {
+	return &Folders{ids: make(map[string]fileID), identify: identify}
+}
+
+// scan reads the identity of folder again. One without an identity is only known
+// by its path.
+func (folders *Folders) scan(folder string) {
+	id, err := folders.identify(folder)
+	if err != nil || id.index == 0 {
+		delete(folders.ids, foldCase(folder))
+		return
+	}
+	folders.ids[foldCase(folder)] = id
+}
 
 // PathSet holds file paths, and knows a file again when a link to its folder
 // gives it another path. Renaming the same file under two paths would fail.
@@ -14,52 +41,39 @@ import (
 // It compares folders and names rather than the files themselves: hard links are
 // separate names, and each of them can be renamed.
 type PathSet struct {
-	entries map[pathEntry]struct{}
-	// folders numbers the folder at each path; paths of the same one share it.
-	folders map[string]int
-	known   []os.FileInfo
+	folders *Folders
+	paths   map[string]struct{}
+	entries map[pathEntry][]string
 }
 
 type pathEntry struct {
-	folder int
+	folder fileID
 	name   string
 }
 
-func NewPathSet() *PathSet {
-	return &PathSet{entries: make(map[pathEntry]struct{}), folders: make(map[string]int)}
+func (folders *Folders) NewPathSet() *PathSet {
+	return &PathSet{
+		folders: folders, paths: make(map[string]struct{}), entries: make(map[pathEntry][]string),
+	}
 }
 
 // Add reports whether path was not in the set yet.
 func (set *PathSet) Add(path string) bool {
-	entry := pathEntry{folder: set.folder(filepath.Dir(path)), name: foldCase(filepath.Base(path))}
-	if _, exists := set.entries[entry]; exists {
+	path = filepath.Clean(path)
+	key := foldCase(path)
+	if _, exists := set.paths[key]; exists {
 		return false
 	}
-	set.entries[entry] = struct{}{}
-	return true
-}
-
-func (set *PathSet) folder(path string) int {
-	key := foldCase(path)
-	if number, exists := set.folders[key]; exists {
-		return number
-	}
-	number := len(set.known)
-	// A folder that cannot be read is only known by its path.
-	info, err := os.Stat(path)
-	if err == nil {
-		same := slices.IndexFunc(set.known, func(other os.FileInfo) bool {
-			return other != nil && os.SameFile(info, other)
-		})
-		if same >= 0 {
-			number = same
+	folder, known := set.folders.ids[foldCase(filepath.Dir(path))]
+	if known {
+		entry := pathEntry{folder: folder, name: foldCase(filepath.Base(path))}
+		if len(set.entries[entry]) > 0 {
+			return false
 		}
+		set.entries[entry] = append(set.entries[entry], path)
 	}
-	if number == len(set.known) {
-		set.known = append(set.known, info)
-	}
-	set.folders[key] = number
-	return number
+	set.paths[key] = struct{}{}
+	return true
 }
 
 func foldCase(path string) string {

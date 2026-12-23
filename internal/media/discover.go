@@ -16,10 +16,17 @@ var videoExtensions = map[string]struct{}{
 type DiscoverOptions struct {
 	Recursive    bool
 	IgnoreHidden bool
+	// Folders, if set, keeps the identities of the scanned folders.
+	Folders *Folders
 }
 
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
-	seen := NewPathSet()
+	folders := options.Folders
+	if folders == nil {
+		folders = NewFolders()
+	}
+	seen := folders.NewPathSet()
+	scanned := make(map[string]struct{})
 	var files []File
 
 	add := func(path string) error {
@@ -28,7 +35,15 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return err
 		}
 		absolute = filepath.Clean(absolute)
-		if !IsVideo(absolute) || !seen.Add(absolute) {
+		if !IsVideo(absolute) {
+			return nil
+		}
+		folder := filepath.Dir(absolute)
+		if _, done := scanned[folder]; !done {
+			scanned[folder] = struct{}{}
+			folders.scan(folder)
+		}
+		if !seen.Add(absolute) {
 			return nil
 		}
 		parsed := Parse(absolute)
