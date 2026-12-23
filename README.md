@@ -1,7 +1,7 @@
 # FileGot
 
 FileGot is a Windows-first movie and TV episode renamer written in Go. It
-matches local video filenames against TMDB, previews every proposed change,
+matches local video filenames against TMDB or TVmaze, previews every proposed change,
 renames files without overwriting existing data, and keeps a history of batches
 whose files can be reverted.
 
@@ -9,7 +9,7 @@ whose files can be reverted.
 
 - Go 1.26 or newer
 - A 64-bit C compiler for Fyne. On Windows, use the MSYS2 UCRT64 toolchain.
-- A TMDB API Read Access Token
+- A TMDB API Read Access Token, for movies and for series matched with TMDB
 
 ## Develop
 
@@ -24,6 +24,33 @@ go run .
 
 Open **Settings** and enter a TMDB Read Access Token. **Test Connection**
 validates it and loads TMDB's supported metadata languages.
+
+## TV providers
+
+**Settings → Providers** selects where series and episodes come from: TMDB (the
+default) or [TVmaze](https://www.tvmaze.com), which needs no account or token.
+Matching and **Import Show** both use it, and **Review** can switch it for one
+search. Movies always use TMDB.
+
+- FileGot never falls back to the other provider or merges their results. A match
+  and a choice made in Review keep their own provider.
+- A marker such as `{tmdb-1396}`, `{tvdb-81189}`, `{imdb-tt0903747}` or
+  `{tvmaze-169}` in a path identifies the show. With TVmaze selected, IMDb and
+  TheTVDB IDs are looked up there, and a TMDB ID through the IMDb and TheTVDB IDs
+  that TMDB lists, which needs the token. With TMDB selected, a TVmaze ID is
+  linked the same way. The match always belongs to the selected provider.
+- If such a link leads nowhere or its lookup fails, the show is searched by title
+  under the usual rules.
+- `{provider}` (`tmdb` or `tvmaze`) and `{provider_id}` work in both naming modes
+  for every match. `{tmdb_id}` and `{tmdbid}` give an error for a TVmaze match.
+  In an optional part such as `{" [tmdb-$tmdbid]"}`, the whole part is left out
+  instead, without a message.
+- TVmaze has no translations and does not number specials.
+- For now, embedded metadata of a TVmaze match has no actors, directors, writers,
+  content rating, original title or TMDB ID. Writing it removes old values of
+  those fields from the file, if they are enabled in the settings, since they
+  describe another match. TVmaze does list cast and crew, but loading them would
+  take more requests from its rate limit.
 
 ## Build
 
@@ -136,6 +163,9 @@ With `.id`, only the series folder changes:
   with `{emby}`, whatever the specials folder in **Settings → Library** is.
 - A file with episodes 1 to 3 is numbered `S01E01-E03`. Kodi reads such ranges
   from version 22 on.
+- For a TVmaze match, `.id` writes the TVmaze ID, as in `{tvmaze-169}`. FileGot
+  reads it back, but the servers' guides only list IDs of other providers: select
+  TMDB for an ID that the server can use.
 - Kodi reads IDs from version 21 on, if its scraper supports them.
 - Text, bindings and methods around a helper only change the filename:
   `{plex}{" - $vf"}` gives `Dune (2021)/Dune (2021) - 1080p.ext`. The helper
@@ -154,7 +184,8 @@ Jellyfin ([movies](https://jellyfin.org/docs/general/server/media/movies/),
 
 ## Specials
 
-TV specials are TMDB's season 0. They are matched, imported, paired, named with
+TV specials are TMDB's season 0; TVmaze does not number them, so they need TMDB.
+They are matched, imported, paired, named with
 the episode pattern, and reverted like any other episode. **Organize**
 puts them in `Season 00`, or in `Season 0` or `Specials` if you choose so in
 **Settings → Library**. FileGot recognizes:
@@ -194,3 +225,6 @@ restores the previous dates. **Write Metadata** on its own does not set dates,
 and running it afterwards changes the modification date again.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+TV data selected from TVmaze is provided by [TVmaze](https://www.tvmaze.com) and
+licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

@@ -32,7 +32,7 @@ func TestNamingPresetFilesInSettings(t *testing.T) {
 	windows := app.Driver().AllWindows()
 	window := windows[len(windows)-1]
 	for _, object := range test.LaidOutObjects(window.Content()) {
-		if tabs, ok := object.(*container.AppTabs); ok && tabs.Items[0].Text == "TMDB" {
+		if tabs, ok := object.(*container.AppTabs); ok && tabs.Items[0].Text == "Providers" {
 			tabs.SelectIndex(2)
 		}
 	}

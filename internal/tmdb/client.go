@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TheGeeKing/FileGot/internal/media"
+	"github.com/TheGeeKing/FileGot/internal/tv"
 )
 
 const defaultBaseURL = "https://api.themoviedb.org/3"
@@ -25,10 +28,13 @@ type Client struct {
 	requests   sync.Map
 }
 
-type Genre struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
-}
+// The series types are shared with the other TV providers.
+type (
+	Genre   = tv.Genre
+	Show    = tv.Show
+	Season  = tv.Season
+	Episode = tv.Episode
+)
 
 type Movie struct {
 	ID            int     `json:"id"`
@@ -38,17 +44,6 @@ type Movie struct {
 	PosterPath    string  `json:"poster_path"`
 	Overview      string  `json:"overview"`
 	Genres        []Genre `json:"genres"`
-}
-
-type Show struct {
-	ID               int     `json:"id"`
-	Name             string  `json:"name"`
-	OriginalName     string  `json:"original_name"`
-	FirstAirDate     string  `json:"first_air_date"`
-	PosterPath       string  `json:"poster_path"`
-	Overview         string  `json:"overview"`
-	OriginalLanguage string  `json:"original_language"`
-	Genres           []Genre `json:"genres"`
 }
 
 type CastMember struct {
@@ -65,24 +60,6 @@ type CrewMember struct {
 type Credits struct {
 	Cast []CastMember `json:"cast"`
 	Crew []CrewMember `json:"crew"`
-}
-
-type Season struct {
-	ID           int    `json:"id"`
-	Name         string `json:"name"`
-	SeasonNumber int    `json:"season_number"`
-	EpisodeCount int    `json:"episode_count"`
-}
-
-type Episode struct {
-	ID            int    `json:"id"`
-	Name          string `json:"name"`
-	OriginalName  string `json:"original_name"`
-	SeasonNumber  int    `json:"season_number"`
-	EpisodeNumber int    `json:"episode_number"`
-	ShowEpisode   int    `json:"-"`
-	AirDate       string `json:"air_date"`
-	Overview      string `json:"overview"`
 }
 
 type ReleaseDate struct {
@@ -188,6 +165,13 @@ func (client *Client) ShowDetails(ctx context.Context, id int, language string) 
 	return show, err
 }
 
+// ShowExternalIDs returns the IDs that link a show to other databases.
+func (client *Client) ShowExternalIDs(ctx context.Context, id int) (tv.ExternalIDs, error) {
+	var ids tv.ExternalIDs
+	err := client.get(ctx, fmt.Sprintf("/tv/%d/external_ids", id), nil, &ids)
+	return ids, err
+}
+
 func (client *Client) ShowCredits(ctx context.Context, id int) (Credits, error) {
 	var credits Credits
 	err := client.get(ctx, fmt.Sprintf("/tv/%d/credits", id), nil, &credits)
@@ -230,6 +214,17 @@ func (client *Client) Find(
 	values := url.Values{"external_source": {externalSource}, "language": {language}}
 	err := client.get(ctx, "/find/"+url.PathEscape(externalID), values, &response)
 	return response.Movies, response.Shows, err
+}
+
+// LookupShow finds the show with an IMDb or TheTVDB ID, if TMDB knows it.
+func (client *Client) LookupShow(
+	ctx context.Context, identifier media.Identifier, language string,
+) (Show, bool, error) {
+	_, shows, err := client.Find(ctx, identifier.Value, string(identifier.Source)+"_id", language)
+	if err != nil || len(shows) == 0 {
+		return Show{}, false, err
+	}
+	return shows[0], true, nil
 }
 
 func (client *Client) ShowSeasons(ctx context.Context, seriesID int, language string) ([]Season, error) {
@@ -390,4 +385,9 @@ func wait(ctx context.Context, delay time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// Provider identifies the IDs this client returns.
+func (client *Client) Provider() media.Provider {
+	return media.ProviderTMDB
 }

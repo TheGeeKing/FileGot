@@ -93,6 +93,60 @@ func TestAdvancedNamingValidationAndRendering(t *testing.T) {
 	}
 }
 
+func TestTVProviderIsSaved(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+	store := NewStore(app.Preferences())
+	if got := store.Load().TVProvider; got != media.ProviderTMDB {
+		t.Fatalf("default TV provider = %q, want TMDB", got.Label())
+	}
+
+	value := Defaults()
+	value.TMDBToken = "token"
+	value.TVProvider = media.ProviderTVmaze
+	if err := store.Save(value); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Load().TVProvider; got != media.ProviderTVmaze {
+		t.Fatalf("saved TV provider = %q, want TVmaze", got.Label())
+	}
+
+	// A provider only a newer version knows is refused, not replaced by TMDB.
+	app.Preferences().SetString("tv.provider", "other")
+	if err := store.Validate(store.Load()); err == nil || !strings.Contains(err.Error(), "other") {
+		t.Fatalf("unknown provider error = %v", err)
+	}
+}
+
+func TestTokenIsOnlyRequiredForTMDBSeries(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+	store := NewStore(app.Preferences())
+	value := Defaults()
+	if err := store.Validate(value); err == nil {
+		t.Error("TMDB is accepted without a token")
+	}
+	value.TVProvider = media.ProviderTVmaze
+	if err := store.Validate(value); err != nil {
+		t.Errorf("TVmaze needs a TMDB token: %v", err)
+	}
+}
+
+func TestIDSafePresetWorksWithEveryProvider(t *testing.T) {
+	value := Defaults()
+	value.MoviePattern, value.EpisodePattern = Preset(PresetIDSafe)
+	candidate := media.Candidate{ID: 180, Kind: media.Episode, Title: "Firefly", Season: 1, Episode: 2, EpisodeTitle: "Bushwhacked"}
+	for provider, want := range map[media.Provider]string{
+		media.ProviderTMDB:   "Firefly - S01E02 - Bushwhacked [tmdb-180].mkv",
+		media.ProviderTVmaze: "Firefly - S01E02 - Bushwhacked [tvmaze-180].mkv",
+	} {
+		candidate.Provider = provider
+		if got, err := value.FormatName("a.mkv", candidate); err != nil || got != want {
+			t.Errorf("%s name = %q, %v; want %q", provider.Label(), got, err, want)
+		}
+	}
+}
+
 func TestLibraryFoldersFollowTheNamingMode(t *testing.T) {
 	movie := media.Candidate{ID: 1, Kind: media.Movie, Title: "Dune", Year: 2021}
 	episode := media.Candidate{ID: 2, Kind: media.Episode, Title: "Show", SeriesYear: 2020, Season: 1, Episode: 2}

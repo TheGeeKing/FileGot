@@ -31,8 +31,10 @@ const (
 var languagePattern = regexp.MustCompile(`^[a-z]{2,3}-[A-Z]{2}$`)
 
 type Settings struct {
-	TMDBToken              string
-	Language               string
+	TMDBToken string
+	Language  string
+	// TVProvider is where series and episodes come from. Movies use TMDB.
+	TVProvider             media.Provider
 	PreferOriginalTitle    bool
 	IncludeAdult           bool
 	MediaInfoExecutable    string
@@ -93,7 +95,7 @@ func Preset(name string) (movie, episode string) {
 	case PresetCompact:
 		return "{title}.{year}", "{series}.S{season}E{episode}.{episode_title}"
 	case PresetIDSafe:
-		return "{title} ({year}) [tmdb-{tmdb_id}]", "{series} - S{season}E{episode} - {episode_title} [tmdb-{tmdb_id}]"
+		return "{title} ({year}) [tmdb-{tmdb_id}]", "{series} - S{season}E{episode} - {episode_title} [{provider}-{provider_id}]"
 	default:
 		return "{title} ({year})", "{series} - S{season}E{episode} - {episode_title}"
 	}
@@ -115,6 +117,7 @@ func (store *Store) Load() Settings {
 	return Settings{
 		TMDBToken:              prefs.StringWithFallback("tmdb.token", defaults.TMDBToken),
 		Language:               prefs.StringWithFallback("tmdb.language", defaults.Language),
+		TVProvider:             media.ParseProvider(prefs.StringWithFallback("tv.provider", defaults.TVProvider.Key())),
 		PreferOriginalTitle:    prefs.BoolWithFallback("tmdb.prefer_original_title", defaults.PreferOriginalTitle),
 		IncludeAdult:           prefs.BoolWithFallback("tmdb.include_adult", defaults.IncludeAdult),
 		MediaInfoExecutable:    configuredMediaInfo(prefs.StringWithFallback("mediainfo.executable", defaults.MediaInfoExecutable)),
@@ -173,7 +176,11 @@ func configuredSpecialsFolder(value string) string {
 }
 
 func (store *Store) Validate(value Settings) error {
-	if strings.TrimSpace(value.TMDBToken) == "" {
+	if !value.TVProvider.Known() {
+		return fmt.Errorf("unsupported TV provider %q", value.TVProvider.Key())
+	}
+	// Without a token, TVmaze still matches series; only movies fail.
+	if value.TVProvider == media.ProviderTMDB && strings.TrimSpace(value.TMDBToken) == "" {
 		return fmt.Errorf("TMDB Read Access Token is required")
 	}
 	if !languagePattern.MatchString(value.Language) {
@@ -210,6 +217,7 @@ func (store *Store) Save(value Settings) error {
 	prefs := store.preferences
 	prefs.SetString("tmdb.token", strings.TrimSpace(value.TMDBToken))
 	prefs.SetString("tmdb.language", value.Language)
+	prefs.SetString("tv.provider", value.TVProvider.Key())
 	prefs.SetBool("tmdb.prefer_original_title", value.PreferOriginalTitle)
 	prefs.SetBool("tmdb.include_adult", value.IncludeAdult)
 	prefs.SetString("mediainfo.executable", strings.TrimSpace(value.MediaInfoExecutable))

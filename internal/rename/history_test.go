@@ -394,3 +394,24 @@ func TestRevertDoesNotMoveAnotherRevertedFile(t *testing.T) {
 	}
 	assertFiles(t, root, map[string]string{"a.mkv": "first"})
 }
+
+func TestHistoryRecordsTheProviderOfEachMatch(t *testing.T) {
+	root := t.TempDir()
+	from, to := filepath.Join(root, "old.mkv"), filepath.Join(root, "new.mkv")
+	if err := os.WriteFile(from, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(root, "journal.json")
+	operation := Operation{From: from, To: to, Provider: "tvmaze", ProviderID: 180}
+	if err := NewManager(journal).Apply([]Operation{operation}); err != nil {
+		t.Fatal(err)
+	}
+	// Read from disk, as after a restart.
+	stored, err := NewManager(journal).load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file := stored.Batches[0].Files[0]; file.Provider != "tvmaze" || file.ProviderID != 180 {
+		t.Errorf("recorded match = %q %d, want tvmaze 180", file.Provider, file.ProviderID)
+	}
+}

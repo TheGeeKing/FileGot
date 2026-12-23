@@ -45,10 +45,12 @@ func (parsed Parsed) UnnumberedSpecial() bool {
 }
 
 type Candidate struct {
+	Provider             Provider // the source of ID
 	ID                   int
 	Kind                 Kind
 	Title                string
 	OriginalTitle        string
+	Aliases              []string // other names that identify the title, if known
 	PosterPath           string
 	Overview             string
 	Year                 int
@@ -70,10 +72,11 @@ type Candidate struct {
 	Actors               []string
 }
 
-// TitleID identifies a TMDB movie or series.
+// TitleID identifies a movie or series of one provider.
 type TitleID struct {
-	ID   int
-	Kind Kind
+	Provider Provider
+	ID       int
+	Kind     Kind
 }
 
 type File struct {

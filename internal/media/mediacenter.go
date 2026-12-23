@@ -74,8 +74,8 @@ func init() {
 }
 
 // idTag names the provider that the ID comes from, never another one.
-func (center mediaCenter) idTag(provider IDSource, id int) string {
-	return fmt.Sprintf(center.tag, provider, id)
+func (center mediaCenter) idTag(provider Provider, id int) string {
+	return fmt.Sprintf(center.tag, provider.Key(), id)
 }
 
 // mediaCenterLayout returns the folders below the library root, outermost
@@ -93,8 +93,7 @@ func mediaCenterLayout(helper string, candidate Candidate) (folders []string, na
 		if candidate.ID <= 0 {
 			return nil, "", fmt.Errorf("provider ID is required for %s", helper)
 		}
-		// TMDB is the only provider of candidates so far.
-		tag = " " + center.idTag(TMDB, candidate.ID)
+		tag = " " + center.idTag(candidate.Provider, candidate.ID)
 	}
 	folder, err := libraryTitle(candidate, tag)
 	if err != nil {

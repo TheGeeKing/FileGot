@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -118,6 +119,9 @@ func (writer *Writer) mkvDiffers(path string, values Values) (bool, error) {
 	} else if !os.IsNotExist(readErr) {
 		return false, readErr
 	}
+	if removeClearedMatroska(&tags, values.Cleared) {
+		return true, nil
+	}
 	actual := matroskaTagMap(tags)
 	for key, expected := range expectedMatroskaTags(values) {
 		if expected != "" && actual[key] != expected {
@@ -158,6 +162,7 @@ func mergeMatroskaTags(tags *matroskaTags, values Values) {
 	if needsTrackUIDStrip(values) {
 		stripTrackTargetedTags(tags)
 	}
+	removeClearedMatroska(tags, values.Cleared)
 	episode := values.IsEpisode
 	if episode {
 		upsertMatroska(tags, 70, "TITLE", values.Series, episode)
@@ -176,6 +181,32 @@ func mergeMatroskaTags(tags *matroskaTags, values Values) {
 	replaceMatroskaList(tags, 50, "DIRECTOR", values.Directors, episode)
 	replaceMatroskaList(tags, 50, "WRITTEN_BY", values.Writers, episode)
 	replaceMatroskaList(tags, 50, "ACTOR", values.Actors, episode)
+}
+
+// removeClearedMatroska removes the values of the cleared fields, and reports
+// whether there were any.
+func removeClearedMatroska(tags *matroskaTags, cleared WriteFields) bool {
+	names := map[string]bool{
+		"ORIGINAL_TITLE": cleared.OriginalTitle, "LAW_RATING": cleared.LawRating, "TMDB_ID": cleared.TMDBID,
+		"DIRECTOR": cleared.Directors, "WRITTEN_BY": cleared.Writers, "ACTOR": cleared.Actors,
+	}
+	removed := false
+	for index := range tags.Tags {
+		tag := &tags.Tags[index]
+		if !isMatroskaTarget(tag.Targets, 50) {
+			continue
+		}
+		before := len(tag.Simple)
+		tag.Simple = slices.DeleteFunc(tag.Simple, func(simple matroskaSimple) bool {
+			return names[strings.ToUpper(simple.Name)]
+		})
+		removed = removed || len(tag.Simple) < before
+	}
+	if removed {
+		// mkvpropedit refuses a tag without a value.
+		tags.Tags = slices.DeleteFunc(tags.Tags, func(tag matroskaTag) bool { return len(tag.Simple) == 0 })
+	}
+	return removed
 }
 
 func needsTrackUIDStrip(values Values) bool {
@@ -276,8 +307,7 @@ func ensureMatroskaTarget(tags *matroskaTags, target int, episode bool) int {
 	typeName := matroskaTargetType(target, episode)
 	for tagIndex := range tags.Tags {
 		tag := &tags.Tags[tagIndex]
-		if targetValue(tag.Targets) != target || tag.Targets.TrackUID != 0 ||
-			tag.Targets.EditionUID != 0 || tag.Targets.ChapterUID != 0 || tag.Targets.AttachmentUID != 0 {
+		if !isMatroskaTarget(tag.Targets, target) {
 			continue
 		}
 		tag.Targets.TypeValue = target
@@ -288,6 +318,13 @@ func ensureMatroskaTarget(tags *matroskaTags, target int, episode bool) int {
 		Targets: matroskaTargets{TypeValue: target, Type: typeName},
 	})
 	return len(tags.Tags) - 1
+}
+
+// isMatroskaTarget reports whether targets are a level of the whole file, and
+// not of a track or another part.
+func isMatroskaTarget(targets matroskaTargets, level int) bool {
+	return targetValue(targets) == level && targets.TrackUID == 0 &&
+		targets.EditionUID == 0 && targets.ChapterUID == 0 && targets.AttachmentUID == 0
 }
 
 func matroskaTargetType(target int, episode bool) string {

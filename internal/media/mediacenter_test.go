@@ -61,6 +61,31 @@ func TestMediaCenterLayouts(t *testing.T) {
 	}
 }
 
+// A TVmaze ID written as a TMDB one would name another show.
+func TestMediaCenterTagsNameTheProviderOfTheMatch(t *testing.T) {
+	candidate := with(centerEpisode, func(c *Candidate) { c.Provider, c.ID = ProviderTVmaze, 46562 })
+	for pattern, tag := range map[string]string{
+		"{plex.id}":     "{tvmaze-46562}",
+		"{kodi.id}":     "{tvmaze=46562}",
+		"{emby.id}":     "[tvmazeid=46562]",
+		"{jellyfin.id}": "[tvmazeid-46562]",
+	} {
+		folders, err := AdvancedLibraryFolders(pattern, candidate, DefaultSpecialsFolder)
+		if err != nil {
+			t.Errorf("%s: %v", pattern, err)
+			continue
+		}
+		if want := "The Last of Us (2023) " + tag; folders[0] != want {
+			t.Errorf("%s: series folder = %q, want %q", pattern, folders[0], want)
+		}
+		// FileGot recognizes the show again from its own folder.
+		want := Identifier{Source: TVMAZE, Value: "46562"}
+		if got, ok := IDHint(path.Join(folders[0], "episode.mkv")); !ok || got != want {
+			t.Errorf("%s: IDHint() = %#v, %t, want %#v", pattern, got, ok, want)
+		}
+	}
+}
+
 // assertLayout checks the filename and the folders of a template, written as
 // one slash-separated path below the library root.
 func assertLayout(t *testing.T, pattern string, candidate Candidate, want string) {
