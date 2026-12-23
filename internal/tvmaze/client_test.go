@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -267,6 +268,60 @@ func TestLookupFollowsTheRedirectWithinTheRateLimit(t *testing.T) {
 		}
 		if _, found, err := client.LookupShow(t.Context(), media.Identifier{Source: media.TVDB, Value: "404"}, ""); found || err != nil {
 			t.Errorf("unknown ID = %t, %v; want not found without an error", found, err)
+		}
+	})
+}
+
+func TestCancelledWaitsFreeTheirTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(*http.Request) (*http.Response, error) { return respond(200, `[]`, ""), nil })})
+		start := time.Now()
+		for id := range rateCalls {
+			if _, err := client.ShowAliases(t.Context(), id+1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cancelled, cancel := context.WithCancel(t.Context())
+		var wait sync.WaitGroup
+		for id := range 60 {
+			wait.Go(func() { _, _ = client.ShowAliases(cancelled, id+100) })
+		}
+		synctest.Wait()
+		cancel()
+		wait.Wait()
+		if _, err := client.ShowAliases(t.Context(), 1000); err != nil {
+			t.Fatal(err)
+		}
+		if waited := time.Since(start); waited != rateWindow {
+			t.Errorf("the next call waited %s, want %s", waited, rateWindow)
+		}
+	})
+}
+
+func TestConcurrentRequestsStayWithinTheRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mutex sync.Mutex
+		var times []time.Time
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(*http.Request) (*http.Response, error) {
+				mutex.Lock()
+				defer mutex.Unlock()
+				times = append(times, time.Now())
+				return respond(200, `[]`, ""), nil
+			})})
+		var wait sync.WaitGroup
+		for id := range 50 {
+			wait.Go(func() { _, _ = client.ShowAliases(t.Context(), id+1) })
+		}
+		wait.Wait()
+		for index := rateCalls; index < len(times); index++ {
+			if window := times[index].Sub(times[index-rateCalls]); window < rateWindow {
+				t.Fatalf("%d requests within %s", rateCalls+1, window)
+			}
+		}
+		if last := times[len(times)-1].Sub(times[0]); len(times) != 50 || last != 2*rateWindow {
+			t.Errorf("%d requests took %s, want 50 in %s", len(times), last, 2*rateWindow)
 		}
 	})
 }

@@ -347,19 +347,35 @@ func (client *Client) request(ctx context.Context, path string, attempt int) ([]
 	return nil, 0, failure
 }
 
-// waitForTurn delays a call that would exceed the rate limit.
+// waitForTurn delays a call that would exceed the rate limit. A call only takes
+// a place once its wait is over, so a cancelled one leaves none behind.
 func (client *Client) waitForTurn(ctx context.Context) error {
+	for ctx.Err() == nil {
+		delay := client.takeTurn()
+		if delay <= 0 {
+			return nil
+		}
+		if err := wait(ctx, delay); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// takeTurn records a call if the rate limit has room for it, and otherwise
+// returns how long it has to wait before it tries again.
+func (client *Client) takeTurn() time.Duration {
 	client.rateMu.Lock()
-	turn := time.Now()
+	defer client.rateMu.Unlock()
+	now := time.Now()
 	if len(client.calls) == rateCalls {
-		if free := client.calls[0].Add(rateWindow); free.After(turn) {
-			turn = free
+		if delay := client.calls[0].Add(rateWindow).Sub(now); delay > 0 {
+			return delay
 		}
 		client.calls = client.calls[1:]
 	}
-	client.calls = append(client.calls, turn)
-	client.rateMu.Unlock()
-	return wait(ctx, time.Until(turn))
+	client.calls = append(client.calls, now)
+	return 0
 }
 
 func wait(ctx context.Context, delay time.Duration) error {
