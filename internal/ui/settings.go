@@ -35,6 +35,8 @@ func namingReferenceRows(mode string, kind media.Kind) []namingSyntaxRow {
 				{"{title}", "Movie title", "Dune: Part Two", "String"},
 				{"{year}", "Release year", "2024", "Integer"},
 				{"{tmdb_id}", "TMDB movie ID", "438631", "Integer"},
+				{"{provider}", "Metadata provider of the match", "tmdb", "String"},
+				{"{provider_id}", "Movie ID of that provider", "438631", "Integer"},
 			}
 		}
 		return []namingSyntaxRow{
@@ -44,6 +46,8 @@ func namingReferenceRows(mode string, kind media.Kind) []namingSyntaxRow {
 			{"{episode}", "Episode number with two digits", "03", "String"},
 			{"{episode_title}", "Episode title", "Long, Long Time", "String"},
 			{"{tmdb_id}", "TMDB series ID", "100088", "Integer"},
+			{"{provider}", "Metadata provider of the match", "tmdb", "String"},
+			{"{provider_id}", "Series ID of that provider", "100088", "Integer"},
 		}
 	}
 
@@ -56,6 +60,26 @@ func namingReferenceRows(mode string, kind media.Kind) []namingSyntaxRow {
 		}
 	}
 	return rows
+}
+
+// namingExample is the name that options gives to candidate. It includes the
+// folders for Organize when a media center helper chooses them.
+func namingExample(
+	options settings.Settings,
+	path string,
+	candidate media.Candidate,
+	technical mediainfo.Metadata,
+) (string, error) {
+	name, err := options.FormatNameWithMetadata(path, candidate, technical)
+	if err != nil || options.NamingMode != settings.NamingAdvanced ||
+		!media.AdvancedTemplateUsesMediaCenter(candidate.Kind, namingTemplate(options, candidate.Kind)) {
+		return name, err
+	}
+	folders, err := options.LibraryFolders(candidate)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(append(folders, name)...), nil
 }
 
 func newNamingReferenceTable(rows func() []namingSyntaxRow) *widget.Table {
@@ -101,6 +125,8 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 	tokenEntry := widget.NewEntry()
 	tokenEntry.Password = true
 	tokenEntry.SetText(current.TMDBToken)
+	tvProvider := widget.NewSelect(providerLabels(), nil)
+	tvProvider.SetSelected(current.TVProvider.Label())
 	languages := append([]string(nil), fallbackLanguages...)
 	if !slices.Contains(languages, current.Language) {
 		languages = append(languages, current.Language)
@@ -263,6 +289,7 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 	value := func() settings.Settings {
 		return settings.Settings{
 			TMDBToken: tokenEntry.Text, Language: languageSelect.Selected,
+			TVProvider:          providerLabeled(tvProvider.Selected),
 			PreferOriginalTitle: preferOriginal.Checked, IncludeAdult: includeAdult.Checked,
 			MediaInfoExecutable: mediaInfoExecutable.Text,
 			NamingMode:          mode, MoviePattern: simpleMovie, EpisodePattern: simpleEpisode,
@@ -299,12 +326,12 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 		}
 
 		technicalExample := media.ExampleTechnicalMetadata()
-		movieExample, movieErr := candidate.FormatNameWithMetadata("movie.mkv", media.Candidate{
+		movieExample, movieErr := namingExample(candidate, "movie.mkv", media.Candidate{
 			ID: 438631, Kind: media.Movie, Title: "Dune: Part Two",
 			OriginalTitle: "Dune: Part Two", Year: 2024,
 		}, technicalExample)
-		episodeExample, episodeErr := candidate.FormatNameWithMetadata("episode.mkv", media.Candidate{
-			ID: 100088, Kind: media.Episode, Title: "The Last of Us",
+		episodeExample, episodeErr := namingExample(candidate, "episode.mkv", media.Candidate{
+			Provider: candidate.TVProvider, ID: 100088, Kind: media.Episode, Title: "The Last of Us",
 			OriginalTitle: "The Last of Us", SeriesYear: 2023,
 			Season: 1, Episode: 3, EpisodeTitle: "Long, Long Time",
 		}, technicalExample)
@@ -373,6 +400,7 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 		refreshValidation()
 	}
 	tokenEntry.OnChanged = func(string) { refreshValidation() }
+	tvProvider.OnChanged = func(string) { refreshValidation() }
 	languageSelect.OnChanged = func(string) { refreshValidation() }
 	preferOriginal.OnChanged = func(bool) { refreshValidation() }
 	includeAdult.OnChanged = func(bool) { refreshValidation() }
@@ -444,7 +472,13 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 		}()
 	}
 
-	providerTab := container.NewTabItem("TMDB", container.NewVBox(
+	providerHelp := widget.NewLabel("Movies always use TMDB, which needs a token. TVmaze needs none for series, " +
+		"but has no translations and no numbered specials. FileGot never switches provider by itself.")
+	providerHelp.Wrapping = fyne.TextWrapWord
+	providerTab := container.NewTabItem("Providers", container.NewVBox(
+		widget.NewForm(widget.NewFormItem("TV provider", tvProvider)),
+		providerHelp,
+		widget.NewLabelWithStyle("TMDB", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		widget.NewForm(
 			widget.NewFormItem("Read Access Token", tokenEntry),
 			widget.NewFormItem("Language", languageSelect),
@@ -499,7 +533,8 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 	libraryHelp := widget.NewLabel("Organize moves matched files into these folders, which must exist " +
 		"on the same drive as the files:\n" +
 		"Movies: Movie Title (Year)\\file\n" +
-		"TV: Series Title (Year)\\Season 01\\file")
+		"TV: Series Title (Year)\\Season 01\\file\n" +
+		"Advanced templates can choose other folders with {plex}, {kodi}, {emby} or {jellyfin}.")
 	libraryHelp.Wrapping = fyne.TextWrapWord
 	libraryTab := container.NewTabItem("Library", container.NewVBox(
 		widget.NewForm(
@@ -544,6 +579,7 @@ func showSettings(app fyne.App, store *settings.Store, profiles *settingsProfile
 		simpleMovie, simpleEpisode = defaults.MoviePattern, defaults.EpisodePattern
 		advancedMovie, advancedEpisode = defaults.MovieTemplate, defaults.EpisodeTemplate
 		tokenEntry.SetText(defaults.TMDBToken)
+		tvProvider.SetSelected(defaults.TVProvider.Label())
 		languageSelect.SetSelected(defaults.Language)
 		preferOriginal.SetChecked(defaults.PreferOriginalTitle)
 		includeAdult.SetChecked(defaults.IncludeAdult)

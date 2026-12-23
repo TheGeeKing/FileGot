@@ -183,7 +183,7 @@ func TestSpecialsFolderIsChosenInSettings(t *testing.T) {
 		windows := app.Driver().AllWindows()
 		content := windows[len(windows)-1].Content()
 		for _, object := range test.LaidOutObjects(content) {
-			if tabs, ok := object.(*container.AppTabs); ok && tabs.Items[0].Text == "TMDB" {
+			if tabs, ok := object.(*container.AppTabs); ok && tabs.Items[0].Text == "Providers" {
 				tabs.SelectIndex(3)
 			}
 		}

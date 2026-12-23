@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -281,5 +282,33 @@ func TestWriteMKVInPlaceIntegration(t *testing.T) {
 	}
 	if info.Container.Properties.Title != "Pilot" {
 		t.Fatalf("segment title = %q", info.Container.Properties.Title)
+	}
+}
+
+func TestMergeMatroskaTagsRemovesClearedValues(t *testing.T) {
+	tags := matroskaTags{Tags: []matroskaTag{
+		{Targets: matroskaTargets{TrackUID: 9}, Simple: []matroskaSimple{{Name: "ACTOR", String: "of a track"}}},
+		{Targets: matroskaTargets{TypeValue: 30}, Simple: []matroskaSimple{{Name: "ACTOR", String: "of a part"}}},
+	}}
+	mergeMatroskaTags(&tags, Values{Title: "Pilot", TMDBID: 1, Season: -1})
+	tags.Tags = append(tags.Tags, matroskaTag{
+		Targets: matroskaTargets{Type: "EPISODE"}, Simple: []matroskaSimple{{Name: "Actor", String: "alone"}},
+	})
+	values := tmdbValues()
+	values.Genre = "" // it strips the tags of tracks
+	mergeMatroskaTags(&tags, values)
+	mergeMatroskaTags(&tags, tvmazeValues())
+
+	want := map[string]string{
+		"50:ACTOR:of a track": "of a track", "30:ACTOR:of a part": "of a part",
+		"70:TITLE": "Firefly", "60:PART_NUMBER": "1", "50:TITLE": "The Train Job", "50:PART_NUMBER": "1",
+	}
+	if got := matroskaTagMap(tags); !maps.Equal(got, want) {
+		t.Errorf("tags = %v\nwant %v", got, want)
+	}
+	for _, tag := range tags.Tags {
+		if len(tag.Simple) == 0 {
+			t.Errorf("empty tag for %+v, which mkvpropedit refuses", tag.Targets)
+		}
 	}
 }

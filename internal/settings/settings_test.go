@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"bytes"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2/test"
@@ -88,6 +90,115 @@ func TestAdvancedNamingValidationAndRendering(t *testing.T) {
 	value.MovieTemplate = `{n.unknown()}`
 	if err := store.Validate(value); err == nil {
 		t.Fatal("unsupported template action should fail validation")
+	}
+}
+
+func TestTVProviderIsSaved(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+	store := NewStore(app.Preferences())
+	if got := store.Load().TVProvider; got != media.ProviderTMDB {
+		t.Fatalf("default TV provider = %q, want TMDB", got.Label())
+	}
+
+	value := Defaults()
+	value.TMDBToken = "token"
+	value.TVProvider = media.ProviderTVmaze
+	if err := store.Save(value); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Load().TVProvider; got != media.ProviderTVmaze {
+		t.Fatalf("saved TV provider = %q, want TVmaze", got.Label())
+	}
+
+	// A provider only a newer version knows is refused, not replaced by TMDB.
+	app.Preferences().SetString("tv.provider", "other")
+	if err := store.Validate(store.Load()); err == nil || !strings.Contains(err.Error(), "other") {
+		t.Fatalf("unknown provider error = %v", err)
+	}
+}
+
+func TestTokenIsOnlyRequiredForTMDBSeries(t *testing.T) {
+	app := test.NewApp()
+	defer app.Quit()
+	store := NewStore(app.Preferences())
+	value := Defaults()
+	if err := store.Validate(value); err == nil {
+		t.Error("TMDB is accepted without a token")
+	}
+	value.TVProvider = media.ProviderTVmaze
+	if err := store.Validate(value); err != nil {
+		t.Errorf("TVmaze needs a TMDB token: %v", err)
+	}
+}
+
+func TestIDSafePresetWorksWithEveryProvider(t *testing.T) {
+	value := Defaults()
+	value.MoviePattern, value.EpisodePattern = Preset(PresetIDSafe)
+	candidate := media.Candidate{ID: 180, Kind: media.Episode, Title: "Firefly", Season: 1, Episode: 2, EpisodeTitle: "Bushwhacked"}
+	for provider, want := range map[media.Provider]string{
+		media.ProviderTMDB:   "Firefly - S01E02 - Bushwhacked [tmdb-180].mkv",
+		media.ProviderTVmaze: "Firefly - S01E02 - Bushwhacked [tvmaze-180].mkv",
+	} {
+		candidate.Provider = provider
+		if got, err := value.FormatName("a.mkv", candidate); err != nil || got != want {
+			t.Errorf("%s name = %q, %v; want %q", provider.Label(), got, err, want)
+		}
+	}
+}
+
+func TestLibraryFoldersFollowTheNamingMode(t *testing.T) {
+	movie := media.Candidate{ID: 1, Kind: media.Movie, Title: "Dune", Year: 2021}
+	episode := media.Candidate{ID: 2, Kind: media.Episode, Title: "Show", SeriesYear: 2020, Season: 1, Episode: 2}
+	value := Defaults()
+	value.MovieTemplate, value.EpisodeTemplate = "{plex.id}", "{jellyfin.id}"
+
+	for mode, want := range map[string][2]string{
+		NamingSimple:   {"Dune (2021)", "Show (2020)/Season 01"},
+		NamingAdvanced: {"Dune (2021) {tmdb-1}", "Show (2020) [tmdbid-2]/Season 01"},
+	} {
+		value.NamingMode = mode
+		for index, candidate := range []media.Candidate{movie, episode} {
+			folders, err := value.LibraryFolders(candidate)
+			if got := strings.Join(folders, "/"); err != nil || got != want[index] {
+				t.Errorf("%s: LibraryFolders() = %q, %v, want %q", mode, got, err, want[index])
+			}
+		}
+	}
+}
+
+func TestMediaCenterTemplatesSurvivePresetFiles(t *testing.T) {
+	value := Defaults()
+	value.NamingMode = NamingAdvanced
+	value.MovieTemplate, value.EpisodeTemplate = "{plex.id}", `{kodi}{" [$vf]"}`
+	data, err := value.NamingPreset().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadNamingPreset(bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	value.MovieTemplate = "{plex}{emby}"
+	if _, err := value.NamingPreset().Encode(); err == nil {
+		t.Fatal("a template with two layouts should be refused")
+	}
+}
+
+func TestMediaCentersChooseTheirOwnSpecialsFolder(t *testing.T) {
+	special := media.Candidate{ID: 2, Kind: media.Episode, Title: "Show", Season: 0, Episode: 1}
+	value := Defaults()
+	value.SpecialsFolder = "Specials"
+	for _, test := range []struct{ mode, template, want string }{
+		{NamingSimple, "{plex}", "Show/Specials"},
+		{NamingAdvanced, "{n} - {s00e00}", "Show/Specials"},
+		{NamingAdvanced, "{plex}", "Show/Season 00"},
+		{NamingAdvanced, "{emby}", "Show/Season 0"},
+	} {
+		value.NamingMode, value.EpisodeTemplate = test.mode, test.template
+		folders, err := value.LibraryFolders(special)
+		if got := strings.Join(folders, "/"); err != nil || got != test.want {
+			t.Errorf("%s %s: LibraryFolders() = %q, %v, want %q", test.mode, test.template, got, err, test.want)
+		}
 	}
 }
 

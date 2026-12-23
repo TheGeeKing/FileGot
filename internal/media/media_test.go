@@ -206,6 +206,13 @@ func TestIDHint(t *testing.T) {
 			want: Identifier{Source: IMDB, Value: "tt0111161"}, ok: true,
 		},
 		{path: filepath.Join("Movies [tmdb-999]", "Film [tmdb-0].mkv"), want: Identifier{Source: TMDB, Value: "999"}, ok: true},
+		// The tags of the media center helpers.
+		{path: "Film {tmdb=123}.mkv", want: Identifier{Source: TMDB, Value: "123"}, ok: true},
+		{path: "Film [tmdbid=123].mkv", want: Identifier{Source: TMDB, Value: "123"}, ok: true},
+		{path: filepath.Join("Show [tmdbid-123]", "Show.S01E01.mkv"), want: Identifier{Source: TMDB, Value: "123"}, ok: true},
+		{path: "Film [imdbid-tt0111161].mkv", want: Identifier{Source: IMDB, Value: "tt0111161"}, ok: true},
+		{path: "Film [imdbid=tt0111161].mkv", want: Identifier{Source: IMDB, Value: "tt0111161"}, ok: true},
+		{path: "Film {imdb=tt0111161}.mkv", want: Identifier{Source: IMDB, Value: "tt0111161"}, ok: true},
 		{path: "Film [tmdb-nope].mkv"},
 		{path: "Film [tvdb--1].mkv"},
 		{path: "Film [imdb-123].mkv"},
@@ -577,7 +584,7 @@ func TestAdvancedTemplateCompletions(t *testing.T) {
 		},
 		{
 			name: "binding prefix", kind: Movie, pattern: "prefix {pr} suffix", cursor: 10,
-			want: []string{"primaryTitle"}, replacement: [2]int{8, 10},
+			want: []string{"primaryTitle", "provider", "provider_id"}, replacement: [2]int{8, 10},
 		},
 		{
 			name: "binding suffix", kind: Movie, pattern: "{primaryTitle}", cursor: 4,

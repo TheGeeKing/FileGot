@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/TheGeeKing/FileGot/internal/tv"
 	"time"
 )
 
@@ -107,5 +109,20 @@ func TestClientRetriesTransientFailure(t *testing.T) {
 	}
 	if len(languages) != 2 || requests.Load() != 2 {
 		t.Fatalf("translations=%v requests=%d", languages, requests.Load())
+	}
+}
+
+func TestClientLoadsExternalIDs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/tv/1396/external_ids" {
+			http.NotFound(writer, request)
+			return
+		}
+		_, _ = writer.Write([]byte(`{"id":1396,"imdb_id":"tt0903747","tvdb_id":81189}`))
+	}))
+	defer server.Close()
+	got, err := NewWithHTTPClient("token", server.URL, server.Client()).ShowExternalIDs(context.Background(), 1396)
+	if want := (tv.ExternalIDs{IMDB: "tt0903747", TVDB: 81189}); err != nil || got != want {
+		t.Errorf("external IDs = %#v, %v; want %#v", got, err, want)
 	}
 }

@@ -36,7 +36,7 @@ func (application *Application) organizeOperations() (operations []rename.Operat
 			skipped++
 			continue
 		}
-		folders, err := media.LibraryFolders(file.Candidate, options.SpecialsFolder)
+		folders, err := options.LibraryFolders(file.Candidate)
 		if err != nil {
 			return nil, 0, fmt.Errorf("%s: %w", file.Path, err)
 		}
@@ -47,7 +47,10 @@ func (application *Application) organizeOperations() (operations []rename.Operat
 			filepath.Base(file.Path) == file.Proposed {
 			continue
 		}
-		operations = append(operations, rename.Operation{From: file.Path, To: destination, Root: filepath.Clean(root)})
+		operations = append(operations, rename.Operation{
+			From: file.Path, To: destination, Root: filepath.Clean(root),
+			Provider: file.Candidate.Provider.Key(), ProviderID: file.Candidate.ID,
+		})
 	}
 	return operations, skipped, nil
 }

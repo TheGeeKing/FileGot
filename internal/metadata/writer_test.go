@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -146,5 +148,99 @@ func TestSeasonIsNotWrittenWithoutSeriesInfo(t *testing.T) {
 	mergeMatroskaTags(&tags, values)
 	if season, found := matroskaTagMap(tags)["60:PART_NUMBER"]; found {
 		t.Errorf("MKV season = %q, want none", season)
+	}
+}
+
+// tmdbValues and tvmazeValues are what two matches of one file write. TVmaze
+// has none of the cleared fields.
+func tmdbValues() Values {
+	return Values{
+		Title: "Wrong Pilot", OriginalTitle: "Wrong Original", Series: "Wrong Show", Season: 1, Episode: 1,
+		TMDBID: 77, LawRating: "TV-MA", Genre: "Drama", IsEpisode: true,
+		Directors: []string{"Wrong Director"}, Writers: []string{"Wrong Writer"}, Actors: []string{"Wrong Actor"},
+	}
+}
+
+func tvmazeValues() Values {
+	return Values{
+		Title: "The Train Job", Series: "Firefly", Season: 1, Episode: 1, IsEpisode: true,
+		Cleared: WriteFields{
+			OriginalTitle: true, LawRating: true, Directors: true, Writers: true, Actors: true, TMDBID: true,
+		},
+	}
+}
+
+func TestFilteredClearsOnlySelectedFields(t *testing.T) {
+	fields := AllWriteFields()
+	fields.Actors, fields.LawRating = false, false
+	got := tvmazeValues().Filtered(fields).Cleared
+	if want := (WriteFields{OriginalTitle: true, Directors: true, Writers: true, TMDBID: true}); got != want {
+		t.Errorf("cleared = %+v, want %+v", got, want)
+	}
+}
+
+func TestMP4DiffersWhileAClearedValueRemains(t *testing.T) {
+	tags := ""
+	writer := &Writer{run: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(`{"format":{"tags":{"title":"Pilot"` + tags + `}}}`), nil
+	}}
+	values := Values{Title: "Pilot", Cleared: WriteFields{TMDBID: true, Actors: true}}
+	for _, tt := range []struct {
+		tags string
+		want bool
+	}{
+		{"", false}, {`,"TMDB_ID":"77"`, true}, {`,"artist":"Wrong Actor"`, true}, {`,"rating":"TV-MA"`, false},
+	} {
+		tags = tt.tags
+		if got, err := writer.Differs("episode.mp4", values); err != nil || got != tt.want {
+			t.Errorf("tags %q: different = %t, %v; want %t", tags, got, err, tt.want)
+		}
+	}
+}
+
+func TestAnotherProviderReplacesOldTagsIntegration(t *testing.T) {
+	for _, tool := range []string{"ffmpeg", "ffprobe", "mkvextract", "mkvmerge", "mkvpropedit"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " is not installed")
+		}
+	}
+	for _, extension := range []string{".mkv", ".mp4"} {
+		t.Run(extension, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "episode"+extension)
+			if output, err := exec.Command(
+				"ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=16x16:rate=1",
+				"-t", "1", "-c:v", "mpeg4", path,
+			).CombinedOutput(); err != nil {
+				t.Fatalf("create video: %v: %s", err, output)
+			}
+			writer := NewWriter()
+			old, kept := tmdbValues(), tvmazeValues()
+			kept.Cleared.Actors = false
+			if err := writer.WriteInPlace(path, old); err != nil {
+				t.Fatal(err)
+			}
+			if different, err := writer.Differs(path, old); err != nil || different {
+				t.Fatalf("first match: different = %t, %v", different, err)
+			}
+			for _, values := range []Values{kept, tvmazeValues()} {
+				if different, err := writer.Differs(path, values); err != nil || !different {
+					t.Fatalf("before writing: different = %t, %v", different, err)
+				}
+				if err := writer.WriteInPlace(path, values); err != nil {
+					t.Fatal(err)
+				}
+				if different, err := writer.Differs(path, values); err != nil || different {
+					t.Fatalf("after writing: different = %t, %v", different, err)
+				}
+				// The actor is an old value until it is cleared too.
+				actor := Values{Actors: old.Actors, Season: -1}
+				if gone, err := writer.Differs(path, actor); err != nil || gone != values.Cleared.Actors {
+					t.Errorf("old actor gone = %t, %v; want %t", gone, err, values.Cleared.Actors)
+				}
+			}
+			if different, err := writer.Differs(path, Values{Genre: "Drama", Season: -1}); err != nil || different {
+				t.Errorf("a value that is merely empty was not kept: %t, %v", different, err)
+			}
+		})
 	}
 }
