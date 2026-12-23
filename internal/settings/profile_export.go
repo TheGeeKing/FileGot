@@ -45,7 +45,7 @@ func (profiles *Profiles) Export(id string) ([]byte, error) {
 		return nil, errUnknownProfile
 	}
 	value := stored.Profiles[index].Settings.settings()
-	if err := validateValues(value); err != nil {
+	if err := validateProfile(value); err != nil {
 		return nil, fmt.Errorf("this profile could not be imported again: %w", err)
 	}
 
@@ -62,6 +62,15 @@ func (profiles *Profiles) Export(id string) ([]byte, error) {
 		return nil, errProfileSize
 	}
 	return buffer.Bytes(), nil
+}
+
+// validateProfile also checks the patterns of the naming mode that is not
+// active, which would only fail later.
+func validateProfile(value Settings) error {
+	if err := value.NamingPreset().validate(); err != nil {
+		return err
+	}
+	return validateValues(value)
 }
 
 var errProfileSize = fmt.Errorf("the profile is larger than %d KiB", maxProfileSize>>10)
@@ -92,7 +101,7 @@ func ReadProfile(reader io.Reader) (ImportedProfile, error) {
 		return ImportedProfile{}, err
 	}
 	value, notes := adaptLibraries(NewStore(captured).Load())
-	if err := validateValues(value); err != nil {
+	if err := validateProfile(value); err != nil {
 		return ImportedProfile{}, err
 	}
 	return ImportedProfile{name: name, value: value, notes: notes, program: findProgram(value.MediaInfoExecutable)}, nil

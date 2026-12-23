@@ -100,8 +100,9 @@ new profile starts as a copy of the saved settings and becomes active. Use
 
 **Export** writes one profile to a JSON file, which never contains the TMDB
 token. **Import** adds the profile without switching to it. It refuses a file
-with another `schema_version`, or with missing, unknown, or invalid settings,
-and changes nothing in that case.
+with another `schema_version`, or with missing, unknown, or invalid settings
+(including the patterns of the naming mode that is not in use, and patterns with
+folders), and changes nothing in that case.
 
 Library folders are exported as they are. An import clears a folder path that
 belongs to another operating system and reports one that does not exist here or
