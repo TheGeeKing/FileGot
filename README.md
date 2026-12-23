@@ -43,6 +43,8 @@ search. Movies always use TMDB.
   under the usual rules.
 - `{provider}` (`tmdb` or `tvmaze`) and `{provider_id}` work in both naming modes
   for every match. `{tmdb_id}` and `{tmdbid}` give an error for a TVmaze match.
+  In an optional part such as `{" [tmdb-$tmdbid]"}`, the whole part is left out
+  instead, without a message.
 - TVmaze has no translations and does not number specials.
 - For now, embedded metadata of a TVmaze match has no actors, directors, writers,
   content rating, original title or TMDB ID. Writing it removes old values of
