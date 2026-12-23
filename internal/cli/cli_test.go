@@ -696,6 +696,18 @@ func TestNotesGoToStandardError(t *testing.T) {
 	}
 }
 
+func TestOtherProcessesWaitForMetadataAndDates(t *testing.T) {
+	f := newFixture(t)
+	installFakeFFmpeg(t, f.env.HistoryPath)
+	f.preferences["behavior.write_embedded_metadata"] = true
+	f.preferences["behavior.set_file_dates"] = true
+	f.file("Dune.2021.mp4")
+	f.succeed("rename", "--apply", f.media)
+	if tags := f.tags(filepath.Join(f.media, "Dune (2021).mp4")); tags["title"] != "Dune" {
+		t.Fatalf("tags = %v", tags)
+	}
+}
+
 // A remux in progress, or one that was killed, leaves a file that is no video.
 func TestUnfinishedRemuxIsIgnored(t *testing.T) {
 	f := newFixture(t)
@@ -763,6 +775,23 @@ func TestRecoverReportsFilesThatDoNotMove(t *testing.T) {
 	f.succeed("recover", "--json")
 	if rows := f.report().Files; len(rows) != 0 {
 		t.Fatalf("still recorded: %+v", rows)
+	}
+}
+
+func TestInterruptWhileAnotherProcessWorks(t *testing.T) {
+	f := newFixture(t)
+	f.file("Dune.2021.mkv")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := rename.NewManager(f.env.HistoryPath).Exclusive(func(*rename.Manager) error {
+		time.AfterFunc(500*time.Millisecond, cancel)
+		if code := f.runContext(ctx, "rename", "--apply", f.media); code != 130 ||
+			!strings.Contains(f.stderr.String(), "no file was changed") {
+			t.Errorf("exit code = %d: %s", code, &f.stderr)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

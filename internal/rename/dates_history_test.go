@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -109,4 +110,37 @@ func TestUnsavedRevertDatesFilesAgain(t *testing.T) {
 		assertModified(t, operation.To, releaseDate)
 	}
 	assertStates(t, restarted, id, "eligible", "eligible")
+}
+
+func TestLostDatesFollowTheFileThatHasTheName(t *testing.T) {
+	root := t.TempDir()
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	date := time.Date(2020, 1, 2, 12, 0, 0, 0, time.UTC)
+	a, b, c := filepath.Join(root, "a.mkv"), filepath.Join(root, "b.mkv"), filepath.Join(root, "c.mkv")
+	lost := func(want ...string) {
+		t.Helper()
+		got, err := manager.LostDates([]string{b})
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("LostDates() = %v, %v; want %v", got, err, want)
+		}
+	}
+	writeFile(t, b, "never renamed")
+	lost()
+	if err := os.Remove(b); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, a, "a")
+	if err := manager.Apply([]Operation{{From: a, To: b, Date: date}}); err != nil {
+		t.Fatal(err)
+	}
+	lost(b)
+	if failures, err := manager.RestoreLostDates([]string{b}); err != nil || len(failures) != 0 {
+		t.Fatalf("RestoreLostDates() = %v, %v", failures, err)
+	}
+	lost()
+	if err := manager.Apply([]Operation{{From: b, To: c}}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, b, "another file")
+	lost()
 }

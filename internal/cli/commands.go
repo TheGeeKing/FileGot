@@ -71,47 +71,147 @@ func (session *session) process(ctx context.Context, paths []string, result *rep
 	if unresolved > 0 {
 		return fmt.Errorf("%d of %d file(s) cannot be handled, so none is changed", unresolved, len(files))
 	}
-	if len(operations) == 0 {
-		return nil
-	}
 	if err := session.renamer.Check(operations); err != nil {
-		return session.explain(err)
+		return explain(session.renamer, err)
 	}
-	if !session.apply {
+	incomplete, err := session.findIncomplete(ctx, files, options, result)
+	if err != nil {
+		return cancelledOr(ctx, err)
+	}
+	if !session.apply || len(operations)+len(incomplete) == 0 {
 		return nil
 	}
-	return session.carryOut(ctx, operations, files, options, result)
+	return session.carryOut(ctx, operations, incomplete, files, options, result)
 }
 
-// carryOut renames the files, then writes their metadata and sets their dates as
-// the settings ask. Those two can fail without undoing the rename.
-func (session *session) carryOut(
-	ctx context.Context, operations []rename.Operation, files []media.File, options settings.Settings, result *report,
-) error {
-	pending := plan.PendingMetadata(operations, files, options)
-	undated := plan.AddDates(operations, files, options)
-	if err := session.renamer.Apply(operations); err != nil {
-		return session.explain(err)
-	}
-	result.finish()
-	if undated > 0 {
-		session.note(fmt.Sprintf("%d file(s) without a usable date keep theirs", undated))
-	}
+const messageNoDate = "its date is not set"
 
-	failures, writeErrors := plan.WriteMetadata(ctx, metadata.NewWriter().WriteInPlace, operations, pending)
-	for index := range result.Files {
-		if failure := failures[result.Files[index].From]; failure != nil {
-			result.Files[index].Message = "metadata was not written: " + failure.Error()
+// findIncomplete finds, among the files that already have their name, those that
+// lack metadata or a date which the settings ask for: an earlier run could not
+// write it, or the settings have changed since. They are returned as operations
+// that move nothing.
+func (session *session) findIncomplete(
+	ctx context.Context, files []media.File, options settings.Settings, result *report,
+) ([]rename.Operation, error) {
+	var named []rename.Operation
+	var paths []string
+	for _, line := range result.Files {
+		if line.Status == statusUnchanged {
+			named = append(named, rename.Operation{From: line.From, To: line.From})
+			paths = append(paths, line.From)
 		}
 	}
-	// Last, because writing metadata changes the modification time.
+	messages := make(map[string]string)
 	if options.SetFileDates {
-		if _, err := session.renamer.ApplyDates(); err != nil {
+		lost, err := session.renamer.LostDates(paths)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range lost {
+			messages[path] = messageNoDate
+		}
+	}
+	writer := metadata.NewWriter()
+	for path, values := range plan.PendingMetadata(named, files, options) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// As in the window, a file that cannot be read counts as one to write.
+		if differs, err := writer.Differs(path, values); err != nil || differs {
+			messages[path] = "its metadata is not complete"
+		}
+	}
+	var incomplete []rename.Operation
+	for index, line := range result.Files {
+		if message, ok := messages[line.From]; ok {
+			result.Files[index].Status, result.Files[index].Message = statusMetadata, message
+			incomplete = append(incomplete, rename.Operation{From: line.From, To: line.From})
+		}
+	}
+	return incomplete, nil
+}
+
+// carryOut renames the files, then writes metadata and sets dates as the settings
+// ask, also for the incomplete files. Those two can fail without undoing the
+// rename. No other process can touch the files meanwhile.
+func (session *session) carryOut(
+	ctx context.Context, operations, incomplete []rename.Operation,
+	files []media.File, options settings.Settings, result *report,
+) error {
+	locked := false
+	err := session.renamer.Exclusive(func(renamer *rename.Manager) error {
+		locked = true
+		if len(operations) > 0 {
+			undated := plan.AddDates(operations, files, options)
+			if err := renamer.Apply(operations); err != nil {
+				return explain(renamer, err)
+			}
+			result.finish()
+			if undated > 0 {
+				session.note(fmt.Sprintf("%d file(s) without a usable date keep theirs", undated))
+			}
+		} else if renamer.HasPendingRecovery() {
+			return explain(renamer, rename.ErrPendingRecovery)
+		}
+		return complete(ctx, renamer, append(operations, incomplete...), files, options, result)
+	})
+	if !locked {
+		return explain(session.renamer, err)
+	}
+	return err
+}
+
+// complete writes the metadata and then the dates of files that have their name.
+func complete(
+	ctx context.Context, renamer *rename.Manager,
+	operations []rename.Operation, files []media.File, options settings.Settings, result *report,
+) error {
+	pending := plan.PendingMetadata(operations, files, options)
+	for index := range result.Files {
+		line := &result.Files[index]
+		// The date may be all that this file lacks.
+		if line.Status == statusMetadata && line.Message == messageNoDate {
+			delete(pending, line.From)
+		}
+	}
+	failures, writeErrors := plan.WriteMetadata(ctx, metadata.NewWriter().WriteInPlace, operations, pending)
+	// Last, because writing metadata changes the modification time.
+	dateFailures := make(map[string]error)
+	if options.SetFileDates {
+		var named []string
+		for _, operation := range operations {
+			if operation.From == operation.To {
+				named = append(named, operation.To)
+			}
+		}
+		if len(named) < len(operations) {
+			if _, err := renamer.ApplyDates(); err != nil {
+				writeErrors = append(writeErrors, err)
+			}
+		}
+		var err error
+		if dateFailures, err = renamer.RestoreLostDates(named); err != nil {
 			writeErrors = append(writeErrors, err)
 		}
 	}
+	for index := range result.Files {
+		line := &result.Files[index]
+		failure, dateFailure := failures[line.From], dateFailures[line.From]
+		if dateFailure != nil {
+			writeErrors = append(writeErrors, dateFailure)
+		}
+		switch {
+		case failure != nil:
+			line.Message = "metadata was not written: " + failure.Error()
+		case dateFailure != nil:
+			line.Message = dateFailure.Error()
+		case line.Status == statusMetadata:
+			line.Status, line.Message = statusDone, ""
+			result.Applied = true
+		}
+	}
 	if err := errors.Join(writeErrors...); err != nil {
-		return fmt.Errorf("the files were changed, but not all of their metadata and dates: %w", err)
+		return fmt.Errorf("not all metadata and dates could be written: %w", err)
 	}
 	return nil
 }
@@ -182,7 +282,7 @@ func (session *session) undo(result *report) error {
 		return err
 	}
 	if err != nil {
-		return session.explain(err)
+		return explain(session.renamer, err)
 	}
 	result.finish()
 	return nil
@@ -265,15 +365,15 @@ func (session *session) checkHistory() error {
 	if err == nil && pending {
 		err = rename.ErrPendingRecovery
 	}
-	return session.explain(err)
+	return explain(session.renamer, err)
 }
 
 // explain adds to a failure what it left behind.
-func (session *session) explain(err error) error {
+func explain(renamer *rename.Manager, err error) error {
 	if err == nil {
 		return nil
 	}
-	if _, pending, _ := session.renamer.Interrupted(); pending {
+	if _, pending, _ := renamer.Interrupted(); pending {
 		return fmt.Errorf("%w\nrun filegot-cli recover to see what it would put back", err)
 	}
 	if errors.Is(err, context.Canceled) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -72,6 +73,80 @@ func (manager *Manager) ApplyDates() (int, error) {
 		dated++
 	}
 	return dated, errors.Join(failures...)
+}
+
+// LostDates returns those of paths whose date is no longer the one that their
+// last rename gave them, or was meant to. A file without such a record is left
+// out, since a revert could not restore its previous date.
+func (manager *Manager) LostDates(paths []string) ([]string, error) {
+	stored, err := manager.load()
+	if err != nil {
+		return nil, fmt.Errorf("load rename history: %w", err)
+	}
+	var lost []string
+	for _, path := range paths {
+		dates := stored.datesOf(path)
+		if dates == nil {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("read dates of %s: %w", path, err)
+		}
+		// Some filesystems only keep every other second.
+		if info.ModTime().Sub(dates.Set).Abs() >= 2*time.Second {
+			lost = append(lost, path)
+		}
+	}
+	return lost, nil
+}
+
+// RestoreLostDates sets the dates that LostDates misses, and returns the
+// failures by path.
+func (manager *Manager) RestoreLostDates(paths []string) (map[string]error, error) {
+	lost, err := manager.LostDates(paths)
+	if err != nil || len(lost) == 0 {
+		return nil, err
+	}
+	stored, err := manager.load()
+	if err != nil {
+		return nil, fmt.Errorf("load rename history: %w", err)
+	}
+	failures := make(map[string]error)
+	for _, path := range lost {
+		dates := stored.datesOf(path)
+		if dates == nil {
+			continue
+		}
+		var created time.Time
+		if dates.PreviousCreated != nil {
+			created = dates.Set
+		}
+		if err := manager.setTimes(path, dates.Set, created); err != nil {
+			failures[path] = fmt.Errorf("set date of %s: %w", path, err)
+		}
+	}
+	return failures, nil
+}
+
+// datesOf returns the dates recorded for the file now at path, or nil.
+func (stored history) datesOf(path string) *fileDates {
+	key := pathKey(path)
+	for _, batch := range slices.Backward(stored.Batches) {
+		// A batch can take a name from one file and give it to another.
+		for _, file := range batch.Files {
+			if file.RevertedAt == nil && pathKey(file.To) == key {
+				return file.Dates
+			}
+		}
+		for _, file := range batch.Files {
+			// Either the file left this name, or it was put back there.
+			if pathKey(file.From) == key {
+				return nil
+			}
+		}
+	}
+	return nil
 }
 
 // restoreDates puts back the timestamps of reverted files, which are
