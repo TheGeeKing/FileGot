@@ -100,14 +100,15 @@ puts them in `Season 00`, or in `Season 0` or `Specials` if you choose so in
 **Settings → Library**. FileGot recognizes:
 
 - `S00E01` and `0x01`
-- a numbered label after the show title, such as `Show - Special 1 - Title` or
-  `Show.Specials.E03`
-- `E03`, `03`, or `Special 1` in a `Specials`, `Season 0`, or `S00` folder
+- a numbered label set apart from the show title, such as
+  `Show - Special 1 - Title`, `Show Special 01`, or `Show.Specials.E03`
+- `E03`, `03`, or `Special 1` in a `Specials`, `Show - Specials`, `Season 0`, or
+  `S00` folder
 
 A special without a number, such as `Specials/Title.mkv` or
 `Show - Special - Title.mkv`, goes to **Review**, where you enter its episode
-number. Import Show can also pair it by its exact title. Elsewhere, `Special` is
-read as part of the title, as in `Special Victims Unit`. A file that holds both
+number or choose a movie instead. Import Show can also pair it by its exact title. Elsewhere, `Special` is
+read as part of the title, as in `Special Victims Unit` or `Today's Special 2`. A file that holds both
 specials and regular episodes is not supported.
 
 ## Safety

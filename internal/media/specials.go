@@ -12,6 +12,7 @@ var (
 	specialLabelPattern  = regexp.MustCompile(`(?i)^(.*?)[\s._]-[\s._]+specials?`)
 	seasonZeroPattern    = regexp.MustCompile(`(?i)[\s._-]+s00(?:$|[\s._-]+)`)
 	labelDashPattern     = regexp.MustCompile(`^[\s._]+-(?:$|[\s._])`)
+	joinedFolderPattern  = regexp.MustCompile(`(?i)^(.*[^\s._-])[\s._]+-[\s._]+specials`)
 	specialsTitlePattern = regexp.MustCompile(`(?i)^(?:(.*\S)\s+)?specials$`)
 )
 
@@ -58,6 +59,7 @@ func parseSpecialLabel(path, base string, inSpecials bool) (Parsed, bool) {
 	if match := specialNumberPattern.FindStringSubmatchIndex(base); match != nil && !afterMarker(match[3]) {
 		title, number, rest := base[:match[3]], base[match[4]:match[5]], base[match[5]:]
 		apart := labelDashPattern.MatchString(base[match[3]:])
+		label := strings.ToLower(base[match[3]:match[4]])
 		allowed := true
 		if seasonZero != nil && seasonZero[0] < match[4] {
 			// As in Show S00 Special 1, unlike Show S00 Christmas Special 1.
@@ -70,8 +72,9 @@ func parseSpecialLabel(path, base string, inSpecials bool) (Parsed, bool) {
 			// In Show - Christmas Special 2, the number only counts those.
 			allowed = allowed && (query == "" || apart || namesFolderShow(path, query))
 		} else {
-			// Without a title before it, as in Special 26, the label is one itself.
-			allowed = allowed && query != "" && !hasYear(rest)
+			// Special 26 and Today's Special 2 are movies.
+			marked := apart || number[0] == '0' || strings.Contains(label, "specials") || strings.Contains(label, "#")
+			allowed = allowed && marked && query != "" && !hasYear(rest)
 		}
 		if allowed && !startsAlphanumeric(rest) && (number[0] == '0' || endsLabel(rest)) {
 			return numberedSpecial(path, query, year, number, rest), true
@@ -137,6 +140,22 @@ func endsLabel(rest string) bool {
 // 0, it may hold the specials of several shows.
 func IsSpecialsFolder(folder string) bool {
 	return strings.EqualFold(trimAmbiguousTag(cleanTitle(filepath.Base(folder))), "specials")
+}
+
+// joinedSpecialsShow returns the first part of a folder name such as
+// Show - Specials. Without the dash, Specials may belong to the title.
+func joinedSpecialsShow(folder string) (string, bool) {
+	name := filepath.Base(folder)
+	match := joinedFolderPattern.FindStringSubmatchIndex(name)
+	if match == nil || !endsLabel(name[match[1]:]) {
+		return "", false
+	}
+	return name[:match[3]], true
+}
+
+func holdsSpecials(folder string) bool {
+	_, joined := joinedSpecialsShow(folder)
+	return joined || IsSpecialsFolder(folder)
 }
 
 // InRegularSeasonFolder reports whether path is directly inside a folder such as

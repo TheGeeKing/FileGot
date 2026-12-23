@@ -229,8 +229,12 @@ func ParentHints(path string) []Parsed {
 		if parent == "." || parent == filepath.Dir(parent) {
 			break
 		}
-		name := cleanTitle(filepath.Base(parent))
-		if folder := trimAmbiguousTag(name); folder != "" && !IsSeasonFolder(parent) {
+		folderName := filepath.Base(parent)
+		if show, joined := joinedSpecialsShow(folderName); joined {
+			folderName = show
+		}
+		name := cleanTitle(folderName)
+		if folder := trimAmbiguousTag(name); folder != "" && !IsSeasonFolder(folderName) {
 			query, year := titleAndYear(name)
 			hints = append(hints, Parsed{Kind: Episode, Query: query, Year: year})
 		}
@@ -247,12 +251,15 @@ func startsWithWord(title, word string) bool {
 // parentSeason is the season of a file directly inside a season folder, 0 for
 // Specials and for a season folder inside it.
 func parentSeason(path string) (int, bool) {
+	if holdsSpecials(filepath.Dir(path)) {
+		return 0, true
+	}
 	folder := trimAmbiguousTag(cleanTitle(filepath.Base(filepath.Dir(path))))
 	match := seasonFolderPattern.FindStringSubmatch(folder)
 	if match == nil {
 		return 0, false
 	}
-	if IsSpecialsFolder(filepath.Dir(filepath.Dir(path))) {
+	if holdsSpecials(filepath.Dir(filepath.Dir(path))) {
 		return 0, true
 	}
 	return atoi(match[1]), true

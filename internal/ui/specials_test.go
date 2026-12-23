@@ -32,6 +32,7 @@ func TestImportShowPairsSpecials(t *testing.T) {
 		filepath.Join("Lost", "Season 0", "02.mkv"):      "Lost - S00E02 - Answers.mkv",
 		filepath.Join("Lost", "Specials", "l.0x01.mkv"):  "Lost - S00E01 - The Journey.mkv",
 		filepath.Join("Lost", "Specials", "Answers.mkv"): "Lost - S00E02 - Answers.mkv",
+		filepath.Join("Lost - Specials", "E01.mkv"):      "Lost - S00E01 - The Journey.mkv",
 		// The leading number of a special never means a regular episode.
 		filepath.Join("Lost", "Specials", "01 - Bonus.mkv"): "Lost - S00E01 - The Journey.mkv",
 	} {
@@ -332,5 +333,17 @@ func TestImportPairsAShowTitleThatEndsInSpecials(t *testing.T) {
 
 	if !application.files[0].IsEpisodePairing() {
 		t.Fatal("the file was not paired")
+	}
+}
+
+func TestReviewCanTurnAnUnnumberedSpecialIntoAMovie(t *testing.T) {
+	file := localFile("Movies", "Specials", "Show finale (2021).mkv")
+	file.Status = media.Review
+	application, _ := openManualReview(t, file)
+	chooseReviewType(t, application, "Movie")
+
+	if got := searchAndSelect(t, application); got.Status != media.Ready || got.Candidate.Kind != media.Movie ||
+		got.Proposed != "Show finale (2021).mkv" {
+		t.Fatalf("file = %s %q (%s)", got.Status, got.Proposed, got.Message)
 	}
 }
