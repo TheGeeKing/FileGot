@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.7.0](https://github.com/TheGeeKing/FileGot/compare/v0.6.0...v0.7.0) (2026-12-23)
+
+
+### Features
+
+* **cli:** add a headless filegot-cli ([#92](https://github.com/TheGeeKing/FileGot/issues/92)) ([849593d](https://github.com/TheGeeKing/FileGot/commit/849593db8e535ca0b4e3755c9edcfdcc4b9b8f45))
+* **media:** add plex, kodi, emby and jellyfin template helpers ([#90](https://github.com/TheGeeKing/FileGot/issues/90)) ([768fc4a](https://github.com/TheGeeKing/FileGot/commit/768fc4a7a8b0f450af49cd3650c52e31a9f8eff6))
+* **media:** match and name TV specials ([#89](https://github.com/TheGeeKing/FileGot/issues/89)) ([63d40e2](https://github.com/TheGeeKing/FileGot/commit/63d40e25b135ece108f43539114f53af9acaa2d1))
+* **settings:** add named settings profiles ([#93](https://github.com/TheGeeKing/FileGot/issues/93)) ([28afa6f](https://github.com/TheGeeKing/FileGot/commit/28afa6f80532dc047d8c099ae753aff7d9e6b845))
+* **tv:** add TVmaze as a selectable TV provider ([#91](https://github.com/TheGeeKing/FileGot/issues/91)) ([e2c85c6](https://github.com/TheGeeKing/FileGot/commit/e2c85c6054d5741de600c41515318d715d6d7786))
+
+
+### Bug Fixes
+
+* **import:** keep automatic pairing within the same show ([#75](https://github.com/TheGeeKing/FileGot/issues/75)) ([4059ed8](https://github.com/TheGeeKing/FileGot/commit/4059ed821d37bd5dd53da09c10195fc2b2dd6227)), refs [#61](https://github.com/TheGeeKing/FileGot/issues/61)
+* **matcher:** keep choices made in Review when matching again ([#77](https://github.com/TheGeeKing/FileGot/issues/77)) ([c9e5dec](https://github.com/TheGeeKing/FileGot/commit/c9e5decca942c707eb4d0e42e1b469adf3cce253)), refs [#63](https://github.com/TheGeeKing/FileGot/issues/63)
+* **matcher:** stop a folder title from overriding the filename's show ([#74](https://github.com/TheGeeKing/FileGot/issues/74)) ([9aeaca2](https://github.com/TheGeeKing/FileGot/commit/9aeaca223a14d6d7207c038681db79dd3c29ce9a)), refs [#60](https://github.com/TheGeeKing/FileGot/issues/60)
+* **media:** follow a junction or symbolic link added as a folder ([#87](https://github.com/TheGeeKing/FileGot/issues/87)) ([206cc71](https://github.com/TheGeeKing/FileGot/commit/206cc719c74a40729aeb2474edd9a4a9c1c1c7ba))
+* **mediainfo:** classify resolution from width and height ([#85](https://github.com/TheGeeKing/FileGot/issues/85)) ([21e371f](https://github.com/TheGeeKing/FileGot/commit/21e371f9a359f314edc826f8deda167a02341cfc))
+* **media:** keep scanning when a subfolder cannot be read ([#86](https://github.com/TheGeeKing/FileGot/issues/86)) ([4d77ade](https://github.com/TheGeeKing/FileGot/commit/4d77ade4cd15e6523f931f99f7f294d567ad01a0))
+* **media:** keep title words that are also release tags ([#78](https://github.com/TheGeeKing/FileGot/issues/78)) ([0af6255](https://github.com/TheGeeKing/FileGot/commit/0af625528553552d80abfbcc136ea87c8be6617d)), refs [#64](https://github.com/TheGeeKing/FileGot/issues/64)
+* **media:** omit optional fragments with a missing technical value ([#82](https://github.com/TheGeeKing/FileGot/issues/82)) ([f823b3a](https://github.com/TheGeeKing/FileGot/commit/f823b3a4c943a5016bb53f22464dc0a305e0a315)), refs [#68](https://github.com/TheGeeKing/FileGot/issues/68)
+* **media:** parse names starting with 1x02 or E05 as episodes ([#79](https://github.com/TheGeeKing/FileGot/issues/79)) ([3ef223d](https://github.com/TheGeeKing/FileGot/commit/3ef223d23ffe9c59a4178bd791df64b080d0fb0b)), refs [#65](https://github.com/TheGeeKing/FileGot/issues/65)
+* **media:** render braced bindings like the same expression ([#81](https://github.com/TheGeeKing/FileGot/issues/81)) ([1b73e42](https://github.com/TheGeeKing/FileGot/commit/1b73e4210897c771a7b635bf3c6be50941775a45)), refs [#67](https://github.com/TheGeeKing/FileGot/issues/67)
+* **ui:** ask for season and episode in manual TV search ([#80](https://github.com/TheGeeKing/FileGot/issues/80)) ([f4a10ac](https://github.com/TheGeeKing/FileGot/commit/f4a10ac836efcead3752dcc0061e21011940bca7)), refs [#66](https://github.com/TheGeeKing/FileGot/issues/66)
+* **ui:** keep expected episodes usable with technical templates ([#83](https://github.com/TheGeeKing/FileGot/issues/83)) ([b6d2764](https://github.com/TheGeeKing/FileGot/commit/b6d27647086233ada6aa168a37242db2fc2b19cc)), refs [#69](https://github.com/TheGeeKing/FileGot/issues/69)
+* **ui:** keep the list unchanged when a pairing change fails ([#88](https://github.com/TheGeeKing/FileGot/issues/88)) ([b365efc](https://github.com/TheGeeKing/FileGot/commit/b365efc3c051ffbd2731e16877508004a824760e))
+* **ui:** restore a file's own episode number when unpairing ([#76](https://github.com/TheGeeKing/FileGot/issues/76)) ([f77747a](https://github.com/TheGeeKing/FileGot/commit/f77747a3a7f304bcc9a687148bbfa435d3faa659)), refs [#62](https://github.com/TheGeeKing/FileGot/issues/62)
+
 ## [0.6.0](https://github.com/TheGeeKing/FileGot/compare/v0.5.1...v0.6.0) (2026-12-14)
 
 
