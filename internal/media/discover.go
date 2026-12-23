@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 )
 
@@ -28,7 +27,6 @@ var walkDir = filepath.WalkDir
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	seen := make(map[string]struct{})
 	var files []File
-	var skipped []string
 
 	add := func(path string) error {
 		absolute, err := filepath.Abs(path)
@@ -36,10 +34,7 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return err
 		}
 		absolute = filepath.Clean(absolute)
-		key := absolute
-		if runtime.GOOS == "windows" {
-			key = strings.ToLower(key)
-		}
+		key := pathKey(absolute)
 		if _, exists := seen[key]; exists {
 			return nil
 		}
@@ -76,11 +71,17 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 				if current == root {
 					return walkErr
 				}
-				if !slices.Contains(skipped, current) {
-					skipped = append(skipped, current)
-					if options.OnSkip != nil {
-						options.OnSkip(current, walkErr)
-					}
+				absolute, err := filepath.Abs(current)
+				if err != nil {
+					return err
+				}
+				key := pathKey(absolute)
+				if _, exists := seen[key]; exists {
+					return nil
+				}
+				seen[key] = struct{}{}
+				if options.OnSkip != nil {
+					options.OnSkip(current, walkErr)
 				}
 				return nil
 			}
@@ -104,6 +105,14 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	}
 
 	return files, nil
+}
+
+// pathKey is the same for every spelling of an absolute path.
+func pathKey(absolute string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(absolute)
+	}
+	return absolute
 }
 
 func IsVideo(path string) bool {

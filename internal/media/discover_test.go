@@ -5,7 +5,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -74,6 +76,30 @@ func TestDiscoverSkipsUnreadableSubfolders(t *testing.T) {
 	}
 	if !slices.Equal(skipped, unreadable) {
 		t.Errorf("skipped %q, want %q", skipped, unreadable)
+	}
+}
+
+func TestDiscoverReportsASkippedSubfolderOnceForEverySpelling(t *testing.T) {
+	root := discoverTree(t, "Movie.2024.mkv", "b/Hidden.2024.mkv")
+	t.Chdir(root)
+	spellings := []string{root, "."}
+	unreadable := []string{filepath.Join(root, "b"), "b"}
+	if runtime.GOOS == "windows" {
+		spellings = append(spellings, strings.ToUpper(root))
+		unreadable = append(unreadable, filepath.Join(strings.ToUpper(root), "b"))
+	}
+	failReading(t, unreadable...)
+
+	var skipped []string
+	files, err := Discover(spellings, DiscoverOptions{
+		Recursive: true,
+		OnSkip:    func(folder string, _ error) { skipped = append(skipped, folder) },
+	})
+	if err != nil || len(files) != 1 {
+		t.Errorf("found %d files, err = %v, want 1 file", len(files), err)
+	}
+	if want := unreadable[:1]; !slices.Equal(skipped, want) {
+		t.Errorf("skipped %q, want %q", skipped, want)
 	}
 }
 
