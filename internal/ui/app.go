@@ -57,6 +57,8 @@ type Application struct {
 	manualCheck     bool
 	// executable locates the program an update replaces.
 	executable func() (string, error)
+	// discover finds the video files in added paths.
+	discover func([]string, media.DiscoverOptions) ([]media.File, error)
 	// tasks tracks the matches, name refreshes, renames, update checks and
 	// downloads still running.
 	tasks sync.WaitGroup
@@ -100,8 +102,8 @@ func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Applicat
 		app: app, window: app.NewWindow("FileGot"), settings: store, renamer: renamer,
 		folders:        media.NewFolders(),
 		metadataWriter: metadata.NewWriter(), updates: update.NewClient(),
-		executable: currentExecutable,
-		selected:   -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
+		executable: currentExecutable, discover: media.Discover,
+		selected: -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
 	}
 	application.build()
 	return application
@@ -841,11 +843,20 @@ func (application *Application) addPaths(paths []string) {
 
 func (application *Application) addPathsNow(paths []string) {
 	options := application.settings.Load()
-	discovered, err := media.Discover(paths, media.DiscoverOptions{
+	var skipped []string
+	var skipErr error
+	discovered, err := application.discover(paths, media.DiscoverOptions{
 		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden, Folders: application.folders,
+		OnSkip: func(folder string, err error) {
+			skipped = append(skipped, folder)
+			skipErr = err
+		},
 	})
-	if err != nil {
-		dialog.ShowError(err, application.window)
+	// One dialog reports everything, because matching replaces the status.
+	if failure := errors.Join(err, skippedError(skipped, skipErr)); failure != nil {
+		dialog.ShowError(failure, application.window)
+	}
+	if err != nil && len(discovered) == 0 && len(skipped) == 0 {
 		return
 	}
 
@@ -863,7 +874,11 @@ func (application *Application) addPathsNow(paths []string) {
 		application.files = append(application.files, file)
 		added++
 	}
-	status := fmt.Sprintf("Added %d video file(s).", added)
+	status := fmt.Sprintf("Added %d video file(s)", added)
+	if len(skipped) > 0 {
+		status += fmt.Sprintf("; %d subfolder(s) could not be fully read", len(skipped))
+	}
+	status += "."
 	if listed := len(discovered) - added; listed > 0 {
 		status += fmt.Sprintf(" %d already in the list.", listed)
 	}
@@ -878,6 +893,24 @@ func (application *Application) addPathsNow(paths []string) {
 		}
 		application.startMatch()
 	}
+}
+
+// skippedError gives the reason for a single skipped subfolder, or names the
+// first few of several. It is nil when none was skipped.
+func skippedError(folders []string, err error) error {
+	if len(folders) == 0 {
+		return nil
+	}
+	if len(folders) == 1 {
+		return fmt.Errorf("a subfolder could not be fully read: %w", err)
+	}
+	const limit = 5
+	named := folders[:min(limit, len(folders))]
+	message := fmt.Sprintf("%d subfolders could not be fully read:\n%s", len(folders), strings.Join(named, "\n"))
+	if more := len(folders) - len(named); more > 0 {
+		message += fmt.Sprintf("\nand %d more", more)
+	}
+	return errors.New(message)
 }
 
 func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.Episode) (int, error) {
@@ -1279,19 +1312,22 @@ func (application *Application) pairExpected(localIndex, expectedIndex int) erro
 	}
 
 	options := application.settings.Load()
+	var released []media.File
 	if local.IsEpisodePairing() {
 		restored, err := unpairedExpected(local, options)
 		if err != nil {
 			return err
 		}
-		application.files = append(application.files, restored)
+		released = append(released, restored)
 	}
 	paired, err := pairEpisode(local, expected, options)
 	if err != nil {
 		return err
 	}
+	// Nothing can fail from here, so a failed change leaves the list as it was.
 	application.files[localIndex] = paired
 	application.files = append(application.files[:expectedIndex], application.files[expectedIndex+1:]...)
+	application.files = append(application.files, released...)
 	return nil
 }
 

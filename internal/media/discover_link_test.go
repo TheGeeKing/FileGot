@@ -133,3 +133,49 @@ func TestDiscoverAddsAFolderAndItsLinkOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestDiscoverKeepsReadableItemsWhenALinkIsBroken(t *testing.T) {
+	forEachLinkKind(t, func(t *testing.T, makeLink func(target, link string)) {
+		root := t.TempDir()
+		target, link := filepath.Join(root, "target"), filepath.Join(root, "link")
+		movie := writeVideo(t, filepath.Join(root, "movies", "Movie.2024.mkv"))
+		if err := os.Mkdir(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		makeLink(target, link)
+		if err := os.Remove(target); err != nil {
+			t.Fatal(err)
+		}
+
+		files, err := Discover([]string{link, filepath.Dir(movie)}, DiscoverOptions{})
+		if err == nil || !strings.Contains(err.Error(), "is a link to "+target) {
+			t.Errorf("err = %v, want the broken link", err)
+		}
+		if len(files) != 1 || files[0].Path != movie {
+			t.Errorf("files = %#v, want only %s", files, movie)
+		}
+	})
+}
+
+func TestDiscoverSkipsAnUnreadableSubfolderOfALinkOnce(t *testing.T) {
+	forEachLinkKind(t, func(t *testing.T, makeLink func(target, link string)) {
+		root := t.TempDir()
+		target, link := filepath.Join(root, "target"), filepath.Join(root, "link")
+		writeVideo(t, filepath.Join(target, "Movie.2024.mkv"))
+		writeVideo(t, filepath.Join(target, "b", "Hidden.2024.mkv"))
+		makeLink(target, link)
+		failReading(t, filepath.Join(target, "b"), filepath.Join(link, "b"))
+
+		var skipped []string
+		files, err := Discover([]string{link, target}, DiscoverOptions{
+			Recursive: true,
+			OnSkip:    func(folder string, _ error) { skipped = append(skipped, folder) },
+		})
+		if err != nil || len(files) != 1 {
+			t.Errorf("found %d files, err = %v, want 1 file", len(files), err)
+		}
+		if want := []string{filepath.Join(link, "b")}; !slices.Equal(skipped, want) {
+			t.Errorf("skipped %q, want %q", skipped, want)
+		}
+	})
+}

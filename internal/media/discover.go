@@ -1,6 +1,7 @@
 package media
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -18,16 +19,34 @@ type DiscoverOptions struct {
 	IgnoreHidden bool
 	// Folders, if set, keeps the identities of the scanned folders.
 	Folders *Folders
+	// OnSkip, when set, is called once for each subfolder that cannot be fully
+	// read. The files that could be listed in it are still returned.
+	OnSkip func(folder string, err error)
 }
 
+// walkDir is replaced by tests to simulate unreadable folders.
+var walkDir = filepath.WalkDir
+
+// Discover returns the video files in paths. A path that cannot be read does not
+// stop the others: the files found are returned together with the joined errors.
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	folders := options.Folders
 	if folders == nil {
 		folders = NewFolders()
 	}
-	seen := folders.NewPathSet()
+	seen, skipped := folders.NewPathSet(), folders.NewPathSet()
 	scanned := make(map[string]struct{})
 	var files []File
+	var failures []error
+
+	addOnce := func(set *PathSet, absolute string) bool {
+		folder := filepath.Dir(absolute)
+		if _, done := scanned[folder]; !done {
+			scanned[folder] = struct{}{}
+			folders.scan(folder)
+		}
+		return set.Add(absolute)
+	}
 
 	add := func(path string) error {
 		absolute, err := filepath.Abs(path)
@@ -38,12 +57,7 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 		if !IsVideo(absolute) {
 			return nil
 		}
-		folder := filepath.Dir(absolute)
-		if _, done := scanned[folder]; !done {
-			scanned[folder] = struct{}{}
-			folders.scan(folder)
-		}
-		if !seen.Add(absolute) {
+		if !addOnce(seen, absolute) {
 			return nil
 		}
 		parsed := Parse(absolute)
@@ -61,21 +75,34 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 		info, err := os.Stat(path)
 		if err != nil {
 			if target, linkErr := os.Readlink(path); linkErr == nil {
-				return nil, fmt.Errorf("%s is a link to %s, which cannot be opened: %w", path, target, err)
+				err = fmt.Errorf("%s is a link to %s, which cannot be opened: %w", path, target, err)
+			} else {
+				err = fmt.Errorf("%s: %w", path, err)
 			}
-			return nil, fmt.Errorf("%s: %w", path, err)
+			failures = append(failures, err)
+			continue
 		}
 		if !info.IsDir() {
 			if err := add(path); err != nil {
-				return nil, err
+				failures = append(failures, err)
 			}
 			continue
 		}
 
 		root := followedRoot(path)
-		err = filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+		err = walkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				return walkErr
+				if current == root {
+					return walkErr
+				}
+				absolute, err := filepath.Abs(current)
+				if err != nil {
+					return err
+				}
+				if addOnce(skipped, absolute) && options.OnSkip != nil {
+					options.OnSkip(current, walkErr)
+				}
+				return nil
 			}
 			if current != root && entry.IsDir() && !options.Recursive {
 				return filepath.SkipDir
@@ -92,11 +119,11 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return add(current)
 		})
 		if err != nil {
-			return nil, fmt.Errorf("scan %s: %w", path, err)
+			failures = append(failures, fmt.Errorf("scan %s: %w", path, err))
 		}
 	}
 
-	return files, nil
+	return files, errors.Join(failures...)
 }
 
 // followedRoot returns path in the form that makes WalkDir follow it if it is a
