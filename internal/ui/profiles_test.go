@@ -113,7 +113,17 @@ func (t *profileTest) dismiss() { t.Helper(); t.answer(false) }
 
 func (t *profileTest) answer(accept bool) {
 	t.Helper()
-	button := findObject(t.dialog(), func(button *widget.Button) bool {
+	t.answerIn(t.dialog(), accept)
+}
+
+// mainDialog returns the dialog of the main window, or nil.
+func (t *profileTest) mainDialog() fyne.CanvasObject {
+	return t.application.window.Canvas().Overlays().Top()
+}
+
+func (t *profileTest) answerIn(dialog fyne.CanvasObject, accept bool) {
+	t.Helper()
+	button := findObject(dialog, func(button *widget.Button) bool {
 		return button.Text != "" && (button.Importance == widget.HighImportance || button.Importance == widget.DangerImportance) == accept
 	})
 	if button == nil {
@@ -295,6 +305,121 @@ func TestSwitchingToOtherTitlesAsksAndMatchesAgain(t *testing.T) {
 	if test.activeName() != "French" {
 		t.Fatalf("active profile = %q", test.activeName())
 	}
+	test.wantProposed("Heat Français (1986).mkv")
+}
+
+func TestMatchingAgainWaitsForPendingRecovery(t *testing.T) {
+	for _, recover := range []bool{true, false} {
+		t.Run(fmt.Sprintf("recover %t", recover), func(t *testing.T) {
+			test := newProfileTest(t)
+			test.matchHeat()
+			test.createWith("French", func(options *settings.Settings) { options.Language = "fr-FR" })
+			directory := t.TempDir()
+			journal := filepath.Join(directory, "rename.json")
+			staged, original := filepath.Join(directory, "filegot-1.tmp"), filepath.Join(directory, "old.mkv")
+			if err := os.WriteFile(staged, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			content, err := json.Marshal(map[string]any{
+				"version": 2, "state": "pending", "mode": "apply",
+				"operations": []map[string]string{{"from": original, "temp": staged, "to": filepath.Join(directory, "new.mkv")}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(journal, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			test.application.renamer = rename.NewManager(journal)
+
+			test.open()
+			test.selectProfile("French")
+			test.tap("Switch")
+			test.accept()
+			if test.mainDialog() == nil || !shows(test.mainDialog(), "interrupted rename") {
+				t.Fatal("the recovery was not offered")
+			}
+			test.answerIn(test.mainDialog(), recover)
+			test.wantProposed("Heat Français (1986).mkv")
+			if test.application.renamer.HasPendingRecovery() == recover {
+				t.Fatalf("pending recovery = %t", !recover)
+			}
+		})
+	}
+}
+
+// Another window shares the preferences, so it can switch the profile too.
+func TestFilesFollowAProfileSwitchedInAnotherWindow(t *testing.T) {
+	test := newProfileTest(t)
+	test.matchHeat()
+	library := t.TempDir()
+	test.createWith("Compact", func(options *settings.Settings) {
+		options.MoviePattern, options.EpisodePattern = settings.Preset(settings.PresetCompact)
+		options.MovieLibrary = library
+	})
+	test.createWith("French", func(options *settings.Settings) { options.Language = "fr-FR" })
+	list, err := test.profiles.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, action := range []func(){
+		test.application.confirmRename, test.application.confirmOrganize, test.application.writeMetadata,
+	} {
+		if err := test.profiles.Switch(list[1].ID); err != nil {
+			t.Fatal(err)
+		}
+		test.application.files[0].MetadataPending = true
+		action()
+		test.application.tasks.Wait()
+		if test.mainDialog() == nil || !shows(test.mainDialog(), "another window") {
+			t.Fatal("the action used the names of the old profile")
+		}
+		test.answerIn(test.mainDialog(), false)
+		test.wantProposed("Heat.1986.mkv")
+		if err := test.profiles.Switch(list[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		if !test.application.profileChanged() {
+			t.Fatal("the change back was not noticed")
+		}
+		test.application.tasks.Wait()
+		test.answerIn(test.mainDialog(), false)
+	}
+
+	// Other titles need a new match, which asks first.
+	if err := test.profiles.Switch(list[2].ID); err != nil {
+		t.Fatal(err)
+	}
+	test.application.confirmRename()
+	test.answerIn(test.mainDialog(), false)
+	test.wantProposed("Heat (1986).mkv")
+	test.application.confirmRename()
+	test.answerIn(test.mainDialog(), true)
+	test.wantProposed("Heat Français (1986).mkv")
+	test.application.confirmRename()
+	if test.mainDialog() == nil || !shows(test.mainDialog(), "Rename 1 file") {
+		t.Fatal("the files are up to date, but cannot be renamed")
+	}
+}
+
+func TestSwitchingComparesWithTheProfileOfTheFiles(t *testing.T) {
+	test := newProfileTest(t)
+	test.matchHeat()
+	french := func(options *settings.Settings) { options.Language = "fr-FR" }
+	test.createWith("French", french)
+	test.createWith("French too", french)
+	list, err := test.profiles.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := test.profiles.Switch(list[1].ID); err != nil { // in another window
+		t.Fatal(err)
+	}
+	test.open()
+	test.selectProfile("French too")
+	test.tap("Switch")
+	test.accept()
 	test.wantProposed("Heat Français (1986).mkv")
 }
 

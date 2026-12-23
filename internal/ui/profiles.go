@@ -30,7 +30,52 @@ type settingsProfiles struct {
 // UseProfiles adds named settings profiles to the settings window.
 func (application *Application) UseProfiles(profiles *settings.Profiles) {
 	application.profiles = profiles
+	application.filesFollow(profiles.ActiveID(), application.settings.Load())
 }
+
+// filesFollow records the settings that the file list was matched and named
+// with. Another window shares the preferences and can switch the profile.
+func (application *Application) filesFollow(id string, options settings.Settings) {
+	application.filesProfile, application.filesSettings = id, options
+}
+
+func (application *Application) activeProfile() string {
+	if application.profiles == nil {
+		return ""
+	}
+	return application.profiles.ActiveID()
+}
+
+// profileChanged reports whether another window switched the profile since the
+// file list was made. It then brings the files up to date, and the caller must
+// not act on them: the user has not seen the result.
+func (application *Application) profileChanged() bool {
+	id, options := application.activeProfile(), application.settings.Load()
+	if id == application.filesProfile {
+		return false
+	}
+	const title = "Profile Changed"
+	if titlesDiffer(application.filesSettings, options) && slices.ContainsFunc(application.files, hasMatch) {
+		dialog.ShowConfirm(title, "The profile was switched in another window. "+matchAgainWarning+
+			"\n\nMatch the files again now?",
+			func(confirmed bool) {
+				if confirmed && !application.busy {
+					application.filesFollow(application.activeProfile(), application.settings.Load())
+					application.resetMatches()
+					application.startMatch()
+				}
+			}, application.window)
+		return true
+	}
+	dialog.ShowInformation(title, "The profile was switched in another window. "+
+		"The names now follow it: check them, then try again.", application.window)
+	application.filesFollow(id, options)
+	application.refreshNamesThen("Names updated for the new profile.")
+	return true
+}
+
+const matchAgainWarning = "This profile uses titles in another language or form. " +
+	"FileGot will match the files again: choices made in Review and imported episodes will be lost."
 
 func (application *Application) openSettings(onProfiles bool) {
 	var profiles *settingsProfiles
@@ -42,7 +87,12 @@ func (application *Application) openSettings(onProfiles bool) {
 			current:  func() bool { return application.profiles.ActiveID() == opened },
 		}
 	}
-	showSettings(application.app, application.settings, profiles, application.refreshNames)
+	showSettings(application.app, application.settings, profiles, func() {
+		if id := application.activeProfile(); id == application.filesProfile {
+			application.filesFollow(id, application.settings.Load())
+		}
+		application.refreshNames()
+	})
 }
 
 func (application *Application) newProfilesTab(window fyne.Window, unsaved func() bool) *container.TabItem {
@@ -270,7 +320,7 @@ func (application *Application) switchProfile(
 	window fyne.Window, name string, target settings.Settings, unsaved func() bool, activate func() error,
 ) {
 	matched := func() bool {
-		return titlesDiffer(application.settings.Load(), target) && slices.ContainsFunc(application.files, hasMatch)
+		return titlesDiffer(application.filesSettings, target) && slices.ContainsFunc(application.files, hasMatch)
 	}
 	blocked := func() bool {
 		reason := application.switchBlocked()
@@ -290,21 +340,24 @@ func (application *Application) switchProfile(
 			return
 		}
 		window.Close()
-		pending := application.renamer.HasPendingRecovery()
+		application.filesFollow(application.activeProfile(), application.settings.Load())
 		if rematch {
 			application.resetMatches()
 		}
-		if pending {
-			application.offerRecovery()
-		} else {
-			application.openSettings(true)
+		update := func() {
+			if rematch {
+				application.startMatch()
+			} else {
+				application.refreshNamesThen(fmt.Sprintf("Switched to the profile %q.", strings.TrimSpace(name)))
+			}
 		}
-		// Recovery moves files back, so matching has to wait for it.
-		if rematch && !pending {
-			application.startMatch()
-		} else {
-			application.refreshNamesThen(fmt.Sprintf("Switched to the profile %q.", strings.TrimSpace(name)))
+		if application.renamer.HasPendingRecovery() {
+			// Recovery moves files back, so the update waits for the answer.
+			application.offerRecoveryThen(update)
+			return
 		}
+		application.openSettings(true)
+		update()
 	}
 
 	if blocked() {
@@ -312,8 +365,7 @@ func (application *Application) switchProfile(
 	}
 	var losses []string
 	if matched() {
-		losses = append(losses, "This profile uses titles in another language or form. "+
-			"FileGot will match the files again: choices made in Review and imported episodes will be lost.")
+		losses = append(losses, matchAgainWarning)
 	}
 	if unsaved() {
 		losses = append(losses, "Unsaved changes in this window will be discarded.")

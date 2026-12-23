@@ -94,6 +94,8 @@ new profile starts as a copy of the saved settings and becomes active. Use
   new profile's patterns. If the profile has another language, or differs in
   **Prefer original titles**, FileGot asks first and then matches the files
   again; choices made in **Review** and imported episodes are lost.
+- If another FileGot window switches the profile, this one updates its names, or
+  offers to match again, before it renames, organizes, or writes metadata.
 - Switching is refused during an operation or while a dialog is open in the main
   window.
 - The active profile cannot be deleted.

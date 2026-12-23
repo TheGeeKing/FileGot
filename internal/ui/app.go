@@ -46,6 +46,8 @@ type Application struct {
 	window         fyne.Window
 	settings       *settings.Store
 	profiles       *settings.Profiles
+	filesProfile   string
+	filesSettings  settings.Settings
 	renamer        *rename.Manager
 	metadataWriter *metadata.Writer
 	updates        *update.Client
@@ -120,10 +122,16 @@ func (application *Application) Run() {
 }
 
 func (application *Application) offerRecovery() {
+	application.offerRecoveryThen(func() {})
+}
+
+// offerRecoveryThen calls next once the user has answered.
+func (application *Application) offerRecoveryThen(next func()) {
 	dialog.ShowConfirm(
 		"Interrupted rename",
 		"FileGot found an interrupted rename operation. Put the files back as they were before it started?",
 		func(recover bool) {
+			defer next()
 			if !recover {
 				return
 			}
@@ -850,6 +858,9 @@ func (application *Application) addPathsNow(paths []string) {
 		return
 	}
 
+	if !slices.ContainsFunc(application.files, hasMatch) {
+		application.filesFollow(application.activeProfile(), options)
+	}
 	existing := make(map[string]struct{}, len(application.files))
 	for _, file := range application.files {
 		existing[pathKey(file.Path)] = struct{}{}
@@ -1557,6 +1568,7 @@ func (application *Application) startMatch() {
 		return
 	}
 
+	profile := application.activeProfile()
 	ctx, cancel := context.WithCancel(context.Background())
 	application.cancel = cancel
 	application.busy = true
@@ -1580,6 +1592,10 @@ func (application *Application) startMatch() {
 					application.clearSelection()
 				}
 				application.files = results
+				// Match leaves imported episodes as they are.
+				if !slices.ContainsFunc(results, func(file media.File) bool { return file.Imported }) {
+					application.filesFollow(profile, options)
+				}
 				application.setStatus(matchSummary(results))
 			}
 			application.refresh()
@@ -2010,6 +2026,9 @@ func (application *Application) confirmRename() {
 		application.offerRecovery()
 		return
 	}
+	if application.profileChanged() {
+		return
+	}
 	count := application.renameCandidateCount()
 	apply := func() { application.applyRename() }
 	if application.settings.Load().ConfirmRename {
@@ -2309,7 +2328,7 @@ func (application *Application) metadataFiles() []media.File {
 
 func (application *Application) writeMetadata() {
 	files := application.metadataFiles()
-	if application.busy || len(files) == 0 {
+	if application.busy || len(files) == 0 || application.profileChanged() {
 		return
 	}
 	fields := application.embeddedMetadataFields()

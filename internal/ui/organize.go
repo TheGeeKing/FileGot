@@ -71,6 +71,9 @@ func (application *Application) confirmOrganize() {
 		application.offerRecovery()
 		return
 	}
+	if application.profileChanged() {
+		return
+	}
 	operations, skipped, err := application.organizeOperations()
 	if err == nil {
 		err = application.renamer.Check(operations)
