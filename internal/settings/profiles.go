@@ -108,7 +108,7 @@ func (profiles *Profiles) Settings(id string) (Settings, error) {
 	}
 	captured := profileValues(stored.Profiles[index].Settings.settings())
 	for key, value := range captureSettings(profiles.store.Load()) {
-		if isSecret(key) {
+		if !belongsToProfile(key) {
 			captured[key] = value
 		}
 	}

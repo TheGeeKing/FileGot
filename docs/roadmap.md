@@ -61,10 +61,9 @@ the selected next issue into the ready queue.
 - Providers remain explicit selections. FileGot does not silently merge or
   fall back across metadata sources.
 - The active settings profile stays in the application preferences, so every
-  front end reads the same settings. Profiles copy settings by preference key;
-  a new setting joins them without being listed.
-- Credentials are shared by all settings profiles and never exported. They are
-  recognized by the name of their key.
+  front end reads the same settings. Profiles copy settings by preference key.
+- Credentials are shared by all settings profiles and never exported. Every
+  setting is listed as one or the other; an unlisted one is kept out of exports.
 - Rename history and recovery are shared by all settings profiles.
 - Existing simple naming patterns remain the default. Advanced templates are
   constrained `text/template` expressions with no I/O or arbitrary code.

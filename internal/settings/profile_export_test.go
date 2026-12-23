@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -76,29 +75,23 @@ func TestExportLeavesCredentialsOut(t *testing.T) {
 	}
 }
 
-func TestSecretSettingsAreRecognizedByName(t *testing.T) {
-	for key, want := range map[string]bool{
-		"tmdb.token": true, "tvdb.api_key": true, "tvdb.pin": true, "tvdb.apikey": true, "proxy.password": true,
-		"tmdb.language": false, "library.movie": false, "behavior.ignore_hidden": false, "naming.mode": false,
-	} {
-		if got := isSecret(key); got != want {
-			t.Errorf("isSecret(%q) = %t", key, got)
+// Every setting must be listed in profileKeys or credentialKeys: exports must
+// not depend on guessing which new setting is a credential.
+func TestEverySettingIsClassified(t *testing.T) {
+	captured := captureSettings(Defaults())
+	for key := range captured {
+		if profileKeys[key] == credentialKeys[key] {
+			t.Errorf("list %q in either profileKeys or credentialKeys", key)
 		}
 	}
-	// A credential field must be stored under a key that says so.
-	marker := Defaults()
-	value := reflect.ValueOf(&marker).Elem()
-	for index := range value.NumField() {
-		name := strings.ToLower(value.Type().Field(index).Name)
-		for _, word := range []string{"token", "key", "pin", "secret", "password"} {
-			if strings.HasSuffix(name, word) && value.Field(index).Kind() == reflect.String {
-				value.Field(index).SetString("credential-marker")
-			}
+	for key := range profileKeys {
+		if _, ok := captured[key]; !ok {
+			t.Errorf("profileKeys lists %q, which is not a setting", key)
 		}
 	}
-	for key, content := range captureSettings(marker) {
-		if content == "credential-marker" && !isSecret(key) {
-			t.Errorf("%s holds a credential that exports would include", key)
+	for _, key := range []string{"tmdb.token", "tvdb.auth", "tvdb.apiKey", "not.listed"} {
+		if belongsToProfile(key) {
+			t.Errorf("%q would be exported", key)
 		}
 	}
 }

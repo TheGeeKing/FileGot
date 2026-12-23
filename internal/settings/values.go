@@ -4,15 +4,12 @@ import (
 	"encoding/json"
 	"maps"
 	"reflect"
-	"slices"
-	"strings"
 
 	"fyne.io/fyne/v2"
 )
 
 // values is an in-memory set of preferences. Profiles use it to copy settings
-// under the keys that Store writes, so a new setting is part of every profile
-// without being listed here.
+// under the keys that Store writes.
 type values map[string]any
 
 var _ fyne.Preferences = values(nil)
@@ -23,21 +20,58 @@ func captureSettings(value Settings) values {
 	return captured
 }
 
-// profileValues captures what belongs to a profile: everything but credentials.
-func profileValues(value Settings) values {
-	captured := captureSettings(value)
-	maps.DeleteFunc(captured, func(key string, _ any) bool { return isSecret(key) })
-	return captured
+// profileKeys are the settings that belong to a profile and are exported with it.
+var profileKeys = map[string]bool{
+	"behavior.auto_match":                       true,
+	"behavior.confirm_rename":                   true,
+	"behavior.embedded_metadata.actors":         true,
+	"behavior.embedded_metadata.comment":        true,
+	"behavior.embedded_metadata.date_released":  true,
+	"behavior.embedded_metadata.directors":      true,
+	"behavior.embedded_metadata.genre":          true,
+	"behavior.embedded_metadata.law_rating":     true,
+	"behavior.embedded_metadata.original_title": true,
+	"behavior.embedded_metadata.series_info":    true,
+	"behavior.embedded_metadata.title":          true,
+	"behavior.embedded_metadata.tmdb_id":        true,
+	"behavior.embedded_metadata.writers":        true,
+	"behavior.ignore_hidden":                    true,
+	"behavior.include_specials":                 true,
+	"behavior.scan_subfolders":                  true,
+	"behavior.set_creation_date":                true,
+	"behavior.set_file_dates":                   true,
+	"behavior.sort_matched_by_status":           true,
+	"behavior.write_embedded_metadata":          true,
+	"library.movie":                             true,
+	"library.tv":                                true,
+	"mediainfo.executable":                      true,
+	"naming.advanced.episode":                   true,
+	"naming.advanced.movie":                     true,
+	"naming.episode":                            true,
+	"naming.mode":                               true,
+	"naming.movie":                              true,
+	"tmdb.include_adult":                        true,
+	"tmdb.language":                             true,
+	"tmdb.prefer_original_title":                true,
+	"update.check_on_startup":                   true,
 }
 
-// isSecret reports whether a setting is a credential, from the last part of its
-// key. It goes by name so that a new credential stays out of profiles without
-// being listed here.
-func isSecret(key string) bool {
-	name := key[strings.LastIndex(key, ".")+1:]
-	return slices.ContainsFunc([]string{"token", "key", "pin", "secret", "password"}, func(word string) bool {
-		return strings.HasSuffix(name, word)
-	})
+// credentialKeys are shared by all profiles and never exported.
+var credentialKeys = map[string]bool{
+	"tmdb.token": true,
+}
+
+// belongsToProfile treats a setting in neither list as a credential, so that
+// forgetting to list one cannot expose it. A test then asks for it.
+func belongsToProfile(key string) bool {
+	return profileKeys[key] && !credentialKeys[key]
+}
+
+// profileValues captures what belongs to a profile.
+func profileValues(value Settings) values {
+	captured := captureSettings(value)
+	maps.DeleteFunc(captured, func(key string, _ any) bool { return !belongsToProfile(key) })
+	return captured
 }
 
 func (captured values) raw() rawValues {
