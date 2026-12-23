@@ -108,7 +108,9 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 							continue
 						}
 						files[index].Candidates = candidates
-						if len(candidates) > 0 {
+						if err == nil && files[index].Parsed.UnnumberedSpecial() {
+							setUnnumberedSpecial(&files[index])
+						} else if len(candidates) > 0 {
 							files[index].Status = media.Review
 							files[index].Message = "choose a TMDB series"
 						} else if err != nil {
@@ -574,13 +576,8 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 	candidate.Episodes = file.Parsed.Episodes
 
 	if candidate.Kind == media.Episode {
-		// The show is known but not the episode. Candidates stay empty so that
-		// Review asks for the numbers.
 		if file.Parsed.UnnumberedSpecial() {
-			file.Candidate = media.Candidate{}
-			file.Proposed = ""
-			file.Status = media.Review
-			file.Message = "special without an episode number: enter it in Review"
+			setUnnumberedSpecial(&file)
 			return file
 		}
 		if file.Parsed.ShowEpisode > 0 {
@@ -958,6 +955,16 @@ func setError(file *media.File, err error) {
 	if !file.Imported {
 		file.Candidate = media.Candidate{}
 	}
+}
+
+// setUnnumberedSpecial leaves the episode number to the user. Without candidates,
+// Review asks for it, and lets the user choose a movie instead.
+func setUnnumberedSpecial(file *media.File) {
+	file.Candidate = media.Candidate{}
+	file.Candidates = nil
+	file.Proposed = ""
+	file.Status = media.Review
+	file.Message = "special without an episode number: enter it in Review"
 }
 
 func first(candidates []media.Candidate) media.Candidate {

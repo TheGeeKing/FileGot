@@ -22,6 +22,7 @@ func specialsEngine(t *testing.T) *Matcher {
 		results := map[string]string{
 			"/search/tv?Lost":                  `{"results":[{"id":2,"name":"Lost","first_air_date":"2004-09-22"}]}`,
 			"/search/tv?TV":                    `{"results":[{"id":2,"name":"TV"}]}`,
+			"/search/tv?Ambiguous":             `{"results":[{"id":7,"name":"Ambiguous"},{"id":8,"name":"Ambiguous"}]}`,
 			"/search/tv?Doctor Who":            `{"results":[{"id":5,"name":"Doctor Who"}]}`,
 			"/search/tv?Beat Holiday Specials": `{"results":[{"id":6,"name":"Beat Holiday Specials"}]}`,
 			"/search/tv?Specials":              `{"results":[{"id":3,"name":"Specials"}]}`,
@@ -63,7 +64,7 @@ func TestMatchNamesSpecialsWithTheEpisodePresets(t *testing.T) {
 	}{
 		{parsedFile("Lost.S00E01.mkv"), "Lost - S00E01 - The Journey.mkv", "Lost S00E01 0x01 The Journey.mkv"},
 		{parsedFile("Lost.0x02.mkv"), "Lost - S00E02 - Episode 02.mkv", "Lost S00E02 0x02 Episode 02.mkv"},
-		{parsedFile("Lost.Special.1.mkv"), "Lost - S00E01 - The Journey.mkv", "Lost S00E01 0x01 The Journey.mkv"},
+		{parsedFile("Lost.Special.01.mkv"), "Lost - S00E01 - The Journey.mkv", "Lost S00E01 0x01 The Journey.mkv"},
 		{parsedFile("Lost", "Specials", "E03.mkv"), "Lost - S00E03 - Answers.mkv", "Lost S00E03 0x03 Answers.mkv"},
 		{parsedFile("Lost", "Season 0", "03.mkv"), "Lost - S00E03 - Answers.mkv", "Lost S00E03 0x03 Answers.mkv"},
 		{parsedFile("Lost", "Specials", "rip.S00E03.mkv"), "Lost - S00E03 - Answers.mkv", "Lost S00E03 0x03 Answers.mkv"},
@@ -147,5 +148,18 @@ func TestRematchingAReviewedSpecialAsksForItsNumber(t *testing.T) {
 
 	if got.Status != media.Review || !strings.HasPrefix(got.Message, "special without an episode number") {
 		t.Fatalf("file = %s (%s)", got.Status, got.Message)
+	}
+}
+
+func TestUnnumberedSpecialIsReviewedWhateverItsShowSearchFinds(t *testing.T) {
+	engine := specialsEngine(t)
+	for _, folder := range []string{"Movies", "Ambiguous"} { // no show, and two of them
+		file := parsedFile(folder, "Specials", "The Title (1999).mkv")
+		got := engine.Match(context.Background(), []media.File{file}, settings.Defaults())[0]
+		// Without candidates, Review lets the user choose Movie or TV series.
+		if got.Status != media.Review || len(got.Candidates) != 0 || !strings.Contains(got.Message, "episode number") {
+			t.Errorf("%s = %s (%s) with %d candidates, want Review without any",
+				got.Path, got.Status, got.Message, len(got.Candidates))
+		}
 	}
 }
