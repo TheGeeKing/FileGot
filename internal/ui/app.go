@@ -68,6 +68,7 @@ type Application struct {
 	client      *tmdb.Client
 
 	files           []media.File
+	folders         *media.Folders
 	table           *fileTable
 	empty           fyne.CanvasObject
 	status          *widget.Label
@@ -99,6 +100,7 @@ type Application struct {
 func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Application {
 	application := &Application{
 		app: app, window: app.NewWindow("FileGot"), settings: store, renamer: renamer,
+		folders:        media.NewFolders(),
 		metadataWriter: metadata.NewWriter(), updates: update.NewClient(),
 		executable: currentExecutable, discover: media.Discover,
 		selected: -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
@@ -844,7 +846,7 @@ func (application *Application) addPathsNow(paths []string) {
 	var skipped []string
 	var skipErr error
 	discovered, err := application.discover(paths, media.DiscoverOptions{
-		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden,
+		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden, Folders: application.folders,
 		OnSkip: func(folder string, err error) {
 			skipped = append(skipped, folder)
 			skipErr = err
@@ -858,16 +860,17 @@ func (application *Application) addPathsNow(paths []string) {
 		return
 	}
 
-	existing := make(map[string]struct{}, len(application.files))
+	existing := application.folders.NewPathSet()
 	for _, file := range application.files {
-		existing[pathKey(file.Path)] = struct{}{}
+		if file.Path != "" {
+			existing.Add(file.Path)
+		}
 	}
 	added := 0
 	for _, file := range discovered {
-		if _, duplicate := existing[pathKey(file.Path)]; duplicate {
+		if !existing.Add(file.Path) {
 			continue
 		}
-		existing[pathKey(file.Path)] = struct{}{}
 		application.files = append(application.files, file)
 		added++
 	}
@@ -875,7 +878,11 @@ func (application *Application) addPathsNow(paths []string) {
 	if len(skipped) > 0 {
 		status += fmt.Sprintf("; %d subfolder(s) could not be fully read", len(skipped))
 	}
-	application.setStatus(status + ".")
+	status += "."
+	if listed := len(discovered) - added; listed > 0 {
+		status += fmt.Sprintf(" %d already in the list.", listed)
+	}
+	application.setStatus(status)
 	application.reconcileExpectedEpisodes()
 	application.refresh()
 
