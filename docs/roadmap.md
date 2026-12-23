@@ -15,7 +15,7 @@ not use a parent or sub-issue hierarchy.
 | [#1](https://github.com/TheGeeKing/FileGot/issues/1) | Multi-episode files | Match and safely name one file containing several episodes | — | Ready |
 | [#2](https://github.com/TheGeeKing/FileGot/issues/2) | Library organization | Move matched media into fixed movie, series, and season layouts | — | Ready |
 | [#3](https://github.com/TheGeeKing/FileGot/issues/3) | Subtitles and sidecars | Move conservatively associated companion files with their video | #2 | Blocked |
-| [#4](https://github.com/TheGeeKing/FileGot/issues/4) | Headless CLI | Preview and explicitly apply core workflows without Fyne | #2 | Blocked |
+| [#4](https://github.com/TheGeeKing/FileGot/issues/4) | Headless CLI | Preview and explicitly apply core workflows without Fyne | #2 | Done |
 | [#5](https://github.com/TheGeeKing/FileGot/issues/5) | Watch folders | Organize stable files through a polling CLI worker | #4 | Blocked |
 | [#6](https://github.com/TheGeeKing/FileGot/issues/6) | Disk integrity | Create and verify portable manifests for corruption detection | #4 for CLI only | Standby |
 | [#7](https://github.com/TheGeeKing/FileGot/issues/7) | TMDB artwork | Preview posters and optionally save non-destructive library artwork | #2 | Blocked |
@@ -63,6 +63,11 @@ the selected next issue into the ready queue.
   analysis.
 - The TV provider interface was introduced by #9 (`matcher.TVProvider`), with
   TMDB and TVmaze as its two implementations. The movie interface is introduced by #10.
+- The CLI reads the settings of the window and never writes them. It is
+  all-or-nothing: any file without a certain match, or without a library folder
+  for Organize, blocks the batch. Its undo covers the most recent batch only.
+- The window and the CLI share one journal, guarded by a lock that the system
+  releases when a process dies. What renames, reverts, or recovers has to hold it.
 - Providers remain explicit selections. FileGot does not silently merge or
   fall back across metadata sources. IDs always carry their provider.
 - One exception, decided after #9 was written, overrides its rule against

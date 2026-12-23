@@ -17,6 +17,7 @@ import (
 
 	"github.com/TheGeeKing/FileGot/internal/media"
 	"github.com/TheGeeKing/FileGot/internal/metadata"
+	"github.com/TheGeeKing/FileGot/internal/plan"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
 	"github.com/TheGeeKing/FileGot/internal/tvmaze"
@@ -296,7 +297,7 @@ func TestImportRefusesATMDBPatternForTVmaze(t *testing.T) {
 func TestTVmazeIDsAreNotWrittenAsTMDBIDs(t *testing.T) {
 	application := newTestApplication(t)
 	importFrom(t, application, media.ProviderTVmaze, "Firefly", 1)
-	if values := embeddedMetadata(application.files[0], metadata.AllWriteFields()); values.TMDBID != 0 {
+	if values := plan.EmbeddedMetadata(application.files[0], metadata.AllWriteFields()); values.TMDBID != 0 {
 		t.Errorf("embedded TMDB ID = %d from a TVmaze episode", values.TMDBID)
 	}
 }
@@ -309,7 +310,7 @@ func TestTVmazeMatchClearsWhatOnlyTMDBHas(t *testing.T) {
 		media.ProviderTVmaze: want, media.ProviderTMDB: {},
 	} {
 		file := media.File{Candidate: media.Candidate{Provider: provider, ID: 180, Kind: media.Episode, Title: "Firefly"}}
-		if got := embeddedMetadata(file, metadata.AllWriteFields()).Cleared; got != want {
+		if got := plan.EmbeddedMetadata(file, metadata.AllWriteFields()).Cleared; got != want {
 			t.Errorf("%s clears %+v, want %+v", provider.Label(), got, want)
 		}
 	}

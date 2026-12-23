@@ -1,12 +1,15 @@
 package media
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/TheGeeKing/FileGot/internal/metadata"
 )
 
 var videoExtensions = map[string]struct{}{
@@ -30,6 +33,11 @@ var walkDir = filepath.WalkDir
 // Discover returns the video files in paths. A path that cannot be read does not
 // stop the others: the files found are returned together with the joined errors.
 func Discover(paths []string, options DiscoverOptions) ([]File, error) {
+	return DiscoverContext(context.Background(), paths, options)
+}
+
+// DiscoverContext is Discover, but fails once ctx is done.
+func DiscoverContext(ctx context.Context, paths []string, options DiscoverOptions) ([]File, error) {
 	folders := options.Folders
 	if folders == nil {
 		folders = NewFolders()
@@ -54,7 +62,7 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			return err
 		}
 		absolute = filepath.Clean(absolute)
-		if !IsVideo(absolute) {
+		if !IsVideo(absolute) || metadata.IsTemporary(absolute) {
 			return nil
 		}
 		if !addOnce(seen, absolute) {
@@ -72,6 +80,9 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 	}
 
 	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		info, err := os.Stat(path)
 		if err != nil {
 			if target, linkErr := os.Readlink(path); linkErr == nil {
@@ -91,6 +102,9 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 
 		root := followedRoot(path)
 		err = walkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if walkErr != nil {
 				if current == root {
 					return walkErr
@@ -118,6 +132,9 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 			}
 			return add(current)
 		})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("scan %s: %w", path, err))
 		}

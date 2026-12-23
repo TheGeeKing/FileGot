@@ -65,7 +65,11 @@ func (stored history) batchIndex(id string) int {
 // load reads the journal file. A missing file is an empty history.
 func (manager *Manager) load() (history, error) {
 	stored := history{Version: historyVersion}
-	data, err := os.ReadFile(manager.journalPath)
+	var data []byte
+	err := retryTransient(func() (err error) {
+		data, err = os.ReadFile(manager.journalPath)
+		return err
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		return stored, nil
 	}
@@ -108,7 +112,7 @@ func (manager *Manager) save(stored history) error {
 	if err := writeSynced(temp, data); err != nil {
 		return err
 	}
-	return os.Rename(temp, manager.journalPath)
+	return retryTransient(func() error { return os.Rename(temp, manager.journalPath) })
 }
 
 // writeSynced writes data to disk before returning, so that replacing the

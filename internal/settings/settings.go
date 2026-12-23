@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"fyne.io/fyne/v2"
-
 	"github.com/TheGeeKing/FileGot/internal/media"
 	"github.com/TheGeeKing/FileGot/internal/mediainfo"
 	"github.com/TheGeeKing/FileGot/internal/metadata"
@@ -61,11 +59,23 @@ type Settings struct {
 	SetCreationDate bool
 }
 
-type Store struct {
-	preferences fyne.Preferences
+// Preferences is the part of fyne.Preferences that the store needs. It is
+// declared here so that the command line does not depend on Fyne.
+type Preferences interface {
+	String(key string) string
+	StringWithFallback(key, fallback string) string
+	SetString(key, value string)
+	BoolWithFallback(key string, fallback bool) bool
+	SetBool(key string, value bool)
+	Int(key string) int
+	SetInt(key string, value int)
 }
 
-func NewStore(preferences fyne.Preferences) *Store {
+type Store struct {
+	preferences Preferences
+}
+
+func NewStore(preferences Preferences) *Store {
 	return &Store{preferences: preferences}
 }
 
@@ -143,7 +153,7 @@ func (store *Store) Load() Settings {
 	}
 }
 
-func loadEmbeddedMetadataFields(prefs fyne.Preferences, defaults metadata.WriteFields) metadata.WriteFields {
+func loadEmbeddedMetadataFields(prefs Preferences, defaults metadata.WriteFields) metadata.WriteFields {
 	return metadata.WriteFields{
 		Title:         prefs.BoolWithFallback("behavior.embedded_metadata.title", defaults.Title),
 		OriginalTitle: prefs.BoolWithFallback("behavior.embedded_metadata.original_title", defaults.OriginalTitle),

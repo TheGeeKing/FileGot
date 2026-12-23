@@ -15,8 +15,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"fyne.io/fyne/v2"
 )
 
 const (
@@ -90,7 +88,7 @@ func OpenProfiles(store *Store, path, preferencesFile string) *Profiles {
 	return profiles
 }
 
-func hasNoSettings(preferences fyne.Preferences) bool {
+func hasNoSettings(preferences Preferences) bool {
 	return preferences.String(activeProfileKey) == "" &&
 		reflect.DeepEqual(NewStore(preferences).Load(), Defaults())
 }

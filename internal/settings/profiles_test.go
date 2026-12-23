@@ -201,7 +201,7 @@ func TestInterruptedSwitchLosesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	interrupted := OpenProfiles(NewStore(failingPreferences{store.preferences}), profiles.path, "")
+	interrupted := OpenProfiles(NewStore(failingPreferences{store.preferences.(fyne.Preferences)}), profiles.path, "")
 	_ = interrupted.Switch(laptop.ID)
 
 	reopened := OpenProfiles(store, profiles.path, "")

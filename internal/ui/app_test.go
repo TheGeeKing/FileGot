@@ -28,6 +28,7 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/matcher"
 	"github.com/TheGeeKing/FileGot/internal/media"
 	"github.com/TheGeeKing/FileGot/internal/metadata"
+	"github.com/TheGeeKing/FileGot/internal/plan"
 	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
@@ -1032,7 +1033,7 @@ func TestRenameIgnoresAndRetainsUnpairedExpectedEpisodes(t *testing.T) {
 
 func TestEmbeddedMetadataUsesMovieAndEpisodeFields(t *testing.T) {
 	fields := metadata.AllWriteFields()
-	movie := embeddedMetadata(media.File{Candidate: media.Candidate{
+	movie := plan.EmbeddedMetadata(media.File{Candidate: media.Candidate{
 		ID: 1, Kind: media.Movie, Title: "Localized", OriginalTitle: "Original",
 		ReleaseDate: "2024-02-03", Overview: "Movie overview",
 		Genre: "Action", LawRating: "PG-13", Directors: []string{"Dir"}, Actors: []string{"Star"},
@@ -1044,7 +1045,7 @@ func TestEmbeddedMetadataUsesMovieAndEpisodeFields(t *testing.T) {
 		t.Fatalf("movie metadata = %#v", movie)
 	}
 
-	episode := embeddedMetadata(media.File{Candidate: media.Candidate{
+	episode := plan.EmbeddedMetadata(media.File{Candidate: media.Candidate{
 		ID: 2, EpisodeTMDBID: 24, Kind: media.Episode, Title: "Series", EpisodeTitle: "Localized episode",
 		OriginalEpisodeTitle: "Original episode", AirDate: "2024-04-05",
 		Season: 3, Episode: 4, Overview: "Episode overview", Genre: "Drama",
@@ -1067,7 +1068,7 @@ func TestEmbeddedMetadataUsesMovieAndEpisodeFields(t *testing.T) {
 	titleOnly.Actors = false
 	titleOnly.TMDBID = false
 	titleOnly.SeriesInfo = false
-	filtered := embeddedMetadata(media.File{Candidate: media.Candidate{
+	filtered := plan.EmbeddedMetadata(media.File{Candidate: media.Candidate{
 		ID: 1, Kind: media.Movie, Title: "Localized", OriginalTitle: "Original",
 		ReleaseDate: "2024-02-03", Overview: "Movie overview", Genre: "Action",
 	}}, titleOnly)
@@ -1091,7 +1092,7 @@ func TestImportedEpisodeKeepsItsOwnMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := embeddedMetadata(application.files[0], metadata.AllWriteFields())
+	got := plan.EmbeddedMetadata(application.files[0], metadata.AllWriteFields())
 	if got.Date != "2010-05-06" || got.TMDBID != 77 || got.Overview != "Story" || got.OriginalTitle != "Pilote" {
 		t.Fatalf("imported episode metadata = %#v", got)
 	}
@@ -1099,14 +1100,14 @@ func TestImportedEpisodeKeepsItsOwnMetadata(t *testing.T) {
 
 func TestEmbeddedMetadataFallsBackToYearWhenDateMissing(t *testing.T) {
 	fields := metadata.AllWriteFields()
-	movie := embeddedMetadata(media.File{Candidate: media.Candidate{
+	movie := plan.EmbeddedMetadata(media.File{Candidate: media.Candidate{
 		ID: 1, Kind: media.Movie, Title: "Movie", Year: 2024,
 	}}, fields)
 	if movie.Date != "2024" {
 		t.Fatalf("movie date fallback = %q, want 2024", movie.Date)
 	}
 
-	episode := embeddedMetadata(media.File{Candidate: media.Candidate{
+	episode := plan.EmbeddedMetadata(media.File{Candidate: media.Candidate{
 		ID: 2, EpisodeTMDBID: 9, Kind: media.Episode, Title: "Show",
 		EpisodeTitle: "Pilot", Season: 1, Episode: 1, SeriesYear: 2013,
 	}}, fields)
@@ -1114,7 +1115,7 @@ func TestEmbeddedMetadataFallsBackToYearWhenDateMissing(t *testing.T) {
 		t.Fatalf("episode date fallback = %q, want 2013", episode.Date)
 	}
 
-	withDate := embeddedMetadata(media.File{Candidate: media.Candidate{
+	withDate := plan.EmbeddedMetadata(media.File{Candidate: media.Candidate{
 		ID: 1, Kind: media.Movie, Title: "Movie", Year: 2024, ReleaseDate: "2024-06-01",
 	}}, fields)
 	if withDate.Date != "2024-06-01" {
@@ -1206,34 +1207,6 @@ func TestMarkMetadataPendingOnProbeError(t *testing.T) {
 	application.markMetadataPending(files)
 	if !files[0].MetadataPending {
 		t.Fatal("probe failure should keep MetadataPending true")
-	}
-}
-
-func TestApplyEmbeddedMetadataAfterRenameWritesDestination(t *testing.T) {
-	var wrote []string
-	operations := []rename.Operation{
-		{From: "old.mkv", To: "new.mkv"},
-		{From: "skip.mkv", To: "skipped.mkv"},
-	}
-	pending := map[string]metadata.Values{
-		"old.mkv": {Title: "New"},
-	}
-	failures, errs := applyEmbeddedMetadataAfterRename(
-		func(path string, values metadata.Values) error {
-			wrote = append(wrote, path)
-			if values.Title != "New" {
-				t.Fatalf("values = %#v", values)
-			}
-			return errors.New("write failed")
-		},
-		operations,
-		pending,
-	)
-	if len(wrote) != 1 || wrote[0] != "new.mkv" {
-		t.Fatalf("wrote = %#v, want destination path", wrote)
-	}
-	if failures["old.mkv"] == nil || len(errs) != 1 {
-		t.Fatalf("failures = %#v errs = %#v", failures, errs)
 	}
 }
 

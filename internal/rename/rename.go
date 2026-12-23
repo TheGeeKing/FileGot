@@ -1,6 +1,7 @@
 package rename
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -72,29 +73,49 @@ type Manager struct {
 	rename      func(string, string) error
 	volume      func(string) (uint64, error)
 	setTimes    func(path string, modified, created time.Time) error
+	// lockWait is how long to wait for another process to finish.
+	lockWait time.Duration
+	// held means that the lock is taken already, by Exclusive.
+	held bool
+	// ctx cancels operations; nil never does. See WithContext.
+	ctx context.Context
+	// applied is the batch that Apply completed last, for ApplyDates.
+	applied string
 }
 
 func NewManager(journalPath string) *Manager {
-	return &Manager{journalPath: journalPath, rename: os.Rename, volume: volumeID, setTimes: setFileTimes}
+	return &Manager{
+		journalPath: journalPath, rename: os.Rename, volume: volumeID, setTimes: setFileTimes,
+		lockWait: 2 * time.Second,
+	}
 }
 
 func (manager *Manager) HasPendingRecovery() bool {
-	stored, err := manager.load()
+	stored, err := manager.loadIdle()
 	return err == nil && stored.Pending != nil
 }
 
 // Check reports why Apply would refuse operations, without changing anything.
 func (manager *Manager) Check(operations []Operation) error {
-	if manager.HasPendingRecovery() {
+	stored, err := manager.loadIdle()
+	if errors.Is(err, ErrBusy) {
+		return err
+	}
+	if err == nil && stored.Pending != nil {
 		return ErrPendingRecovery
 	}
-	_, _, err := manager.prepare(operations)
+	_, _, err = manager.prepare(operations)
 	return err
 }
 
 // Apply renames every operation or none of them, and records the batch in the
 // history.
 func (manager *Manager) Apply(operations []Operation) error {
+	release, err := manager.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
 	stored, err := manager.load()
 	if err != nil {
 		// Writing now would replace a history that cannot be read.
@@ -117,7 +138,11 @@ func (manager *Manager) Apply(operations []Operation) error {
 	stored.Pending = &transaction{
 		Mode: modeApply, CreatedAt: time.Now().UTC(), Ops: ops, BatchID: id, CreatedDirs: directories,
 	}
-	return manager.run(stored)
+	if err := manager.run(stored); err != nil {
+		return err
+	}
+	manager.applied = id
+	return nil
 }
 
 // run carries out the pending transaction of stored. It returns
@@ -145,6 +170,11 @@ func (manager *Manager) run(stored history) error {
 // Recover puts the files of an interrupted operation back where they were
 // before it started.
 func (manager *Manager) Recover() error {
+	release, err := manager.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
 	stored, err := manager.load()
 	if err != nil {
 		return fmt.Errorf("load pending rename: %w", err)
@@ -282,6 +312,9 @@ func (manager *Manager) execute(stored history) error {
 		return errors.Join(err, manager.abort(stored))
 	}
 	for _, operation := range stored.Pending.Ops {
+		if err := manager.cancelled(); err != nil {
+			return errors.Join(err, manager.abort(stored))
+		}
 		if err := manager.rename(operation.From, operation.Temp); err != nil {
 			return errors.Join(fmt.Errorf("stage %s: %w", operation.From, err), manager.abort(stored))
 		}
@@ -294,6 +327,9 @@ func (manager *Manager) execute(stored history) error {
 		return errors.Join(fmt.Errorf("write rename journal: %w", err), manager.abort(stored))
 	}
 	for _, operation := range stored.Pending.Ops {
+		if err := manager.cancelled(); err != nil {
+			return errors.Join(err, manager.abort(stored))
+		}
 		// Every source is staged, so whatever is there now appeared meanwhile.
 		if exists(operation.To) {
 			return errors.Join(fmt.Errorf("destination already exists: %s", operation.To), manager.abort(stored))
@@ -426,6 +462,12 @@ func pathKey(path string) string {
 		path = strings.ToLower(path)
 	}
 	return path
+}
+
+// SamePath compares paths as the filesystem usually does: without regard to case
+// on Windows.
+func SamePath(left, right string) bool {
+	return samePath(left, right)
 }
 
 func samePath(left, right string) bool {

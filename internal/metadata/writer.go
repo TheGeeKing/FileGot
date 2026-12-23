@@ -119,7 +119,9 @@ const (
 func NewWriter() *Writer {
 	return &Writer{
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+			command := exec.CommandContext(ctx, name, args...)
+			detach(command)
+			return command.CombinedOutput()
 		},
 	}
 }
@@ -190,12 +192,20 @@ func (writer *Writer) WriteInPlace(path string, values Values) error {
 	return writer.writeMP4InPlace(path, values)
 }
 
+const temporaryMark = ".filegot-tmp"
+
+// IsTemporary reports whether path is the unfinished copy that writing metadata
+// makes next to a file.
+func IsTemporary(path string) bool {
+	return strings.HasSuffix(strings.TrimSuffix(path, filepath.Ext(path)), temporaryMark)
+}
+
 func (writer *Writer) writeMP4InPlace(path string, values Values) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".filegot-tmp" + filepath.Ext(path)
+	tmp := path + temporaryMark + filepath.Ext(path)
 	args := []string{"-v", "error", "-y", "-i", path, "-map", "0", "-c", "copy", "-map_metadata", "0"}
 	args = append(args, "-movflags", "use_metadata_tags")
 	for _, entry := range ffmpegMetadataEntries(values) {
