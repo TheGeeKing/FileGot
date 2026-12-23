@@ -378,8 +378,8 @@ func technicalExample(name string) string {
 func technicalDescription(name string) string {
 	return map[string]string{
 		"vcf": "Video codec format", "vc": "Video codec or encoder", "ac": "Audio codec",
-		"cf": "Container format", "vf": "Video definition and scan type",
-		"hpi": "Video height and scan type", "vk": "Video definition class",
+		"cf": "Container format", "vf": "Video resolution class and scan type",
+		"hpi": "Exact video height and scan type", "vk": "Video definition class",
 		"aco": "Audio codec profile", "acf": "Audio codec and channel layout",
 		"af": "Audio channel count", "channels": "Audio channel layout",
 		"resolution": "Video width and height", "width": "Video width in pixels",
