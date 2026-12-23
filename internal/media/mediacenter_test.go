@@ -186,6 +186,11 @@ func TestMediaCenterCombinesWithTemplateText(t *testing.T) {
 		`../{plex}`:                       folder + ".. Dune Part Two (2024).mkv",
 		`{plex.upper().space('.')}`:       folder + "DUNE.PART.TWO.(2024).mkv",
 		`{"[$plex]"}`:                     folder + "[Dune Part Two (2024)].mkv",
+		`{"$plex.id"}`:                    "Dune Part Two (2024) {tmdb-438631}/Dune Part Two (2024) {tmdb-438631}.mkv",
+		`{"$plex.id.upper() - $y"}`:       "Dune Part Two (2024) {tmdb-438631}/DUNE PART TWO (2024) {TMDB-438631} - 2024.mkv",
+		`{"$plex.idea"}`:                  folder + "Dune Part Two (2024).idea.mkv",
+		`{plex.id ? "a" : "b"}`:           "Dune Part Two (2024) {tmdb-438631}/a.mkv",
+		`{plex.id != "x" && y ? "a" : n}`: "Dune Part Two (2024) {tmdb-438631}/a.mkv",
 		`{"${plex.id}"}`:                  "Dune Part Two (2024) {tmdb-438631}/Dune Part Two (2024) {tmdb-438631}.mkv",
 		`{y == 1999 ? plex : n}`:          folder + "Dune Part Two.mkv",
 		`{plex != "" ? "movie" : "none"}`: folder + "movie.mkv",
@@ -234,7 +239,7 @@ func TestMediaCenterEditorSupport(t *testing.T) {
 		}
 	}
 	for pattern, want := range map[string][]string{
-		"{ple": {"plex", "plex.id"}, "{jel": {"jellyfin", "jellyfin.id"}, "{kodi.i": {"id", "initialName()"},
+		"{ple": {"plex", "plex.id"}, "{jel": {"jellyfin", "jellyfin.id"}, "{kodi.i": {"id", "initialName()"}, `{"$emby.i`: {"id", "initialName()"},
 		"{n.i": {"initialName()"}, "{plex.id.i": {"initialName()"},
 	} {
 		if got := names(pattern); !slices.Equal(got, want) {

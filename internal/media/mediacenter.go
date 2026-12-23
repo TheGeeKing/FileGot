@@ -2,6 +2,7 @@ package media
 
 import (
 	"fmt"
+	"go/ast"
 	"regexp"
 	"strconv"
 	"strings"
@@ -158,6 +159,15 @@ func AdvancedLibraryFolders(pattern string, candidate Candidate) ([]string, erro
 	}
 	folders, _, err := mediaCenterLayout(helper, candidate)
 	return folders, err
+}
+
+// mediaCenterWithID returns the helper of an expression such as plex.id.
+func mediaCenterWithID(kind Kind, node *ast.SelectorExpr) (fileBotBinding, bool) {
+	owner, ok := node.X.(*ast.Ident)
+	if !ok {
+		return fileBotBinding{}, false
+	}
+	return fileBotBindingByName(kind, owner.Name+"."+node.Sel.Name)
 }
 
 func mediaCenterPipeline(helper string) string {
