@@ -173,3 +173,14 @@ func mediaCenterWithID(kind Kind, node *ast.SelectorExpr) (fileBotBinding, bool)
 func mediaCenterPipeline(helper string) string {
 	return " | mediaCenter " + strconv.Quote(helper)
 }
+
+// AdvancedTemplateUsesMediaCenter reports whether a template has a media center
+// helper, which then chooses the folders for Organize.
+func AdvancedTemplateUsesMediaCenter(kind Kind, pattern string) bool {
+	compiled, err := compileFileBotPattern(kind, pattern)
+	if err != nil {
+		return false
+	}
+	helper, err := usedMediaCenter(compiled)
+	return err == nil && helper != ""
+}
