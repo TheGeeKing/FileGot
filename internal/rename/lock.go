@@ -10,7 +10,7 @@ import (
 
 // ErrBusy reports that another FileGot, such as the command line or the window,
 // is changing files at the moment.
-var ErrBusy = errors.New("another FileGot is renaming files; try again once it has finished")
+var ErrBusy = errors.New("another FileGot is changing files; try again once it has finished")
 
 const lockRetryDelay = 20 * time.Millisecond
 
@@ -24,7 +24,7 @@ func (manager *Manager) lock() (release func(), err error) {
 	}
 	deadline := time.Now().Add(manager.lockWait)
 	for {
-		file, err := openLocked(manager.lockPath(), true)
+		file, err := openLocked(manager.lockPath())
 		if err == nil {
 			return func() { _ = file.Close() }, nil
 		}
@@ -53,7 +53,8 @@ func (manager *Manager) loadIdle() (history, error) {
 	if err != nil || stored.Pending == nil {
 		return stored, err
 	}
-	file, err := openLocked(manager.lockPath(), false)
+	// Readers share the lock, so that they do not take each other for a change.
+	file, err := openShared(manager.lockPath())
 	if errors.Is(err, os.ErrNotExist) {
 		// Versions without a lock wrote the journal.
 		return stored, nil

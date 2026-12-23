@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -114,5 +115,32 @@ func TestReadingCreatesNothing(t *testing.T) {
 	_ = manager.Check(nil)
 	if _, err := os.Stat(config); !os.IsNotExist(err) {
 		t.Fatalf("reading created %s", config)
+	}
+}
+
+func TestReadersDoNotHideAnInterruptedRename(t *testing.T) {
+	root, journalPath := t.TempDir(), filepath.Join(t.TempDir(), "history.json")
+	crashed := NewManager(journalPath)
+	writeFile(t, filepath.Join(root, "a.mkv"), "a")
+	if err := crashed.save(history{Pending: &transaction{Mode: modeApply, Ops: []journalOperation{
+		{From: filepath.Join(root, "a.mkv"), Temp: filepath.Join(root, "a.tmp"), To: filepath.Join(root, "b.mkv")},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, crashed.lockPath(), "")
+	var hidden atomic.Int32
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Go(func() {
+			for range 100 {
+				if !NewManager(journalPath).HasPendingRecovery() {
+					hidden.Add(1)
+				}
+			}
+		})
+	}
+	readers.Wait()
+	if count := hidden.Load(); count > 0 {
+		t.Fatalf("%d of 400 readers missed the interrupted rename", count)
 	}
 }

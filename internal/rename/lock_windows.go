@@ -9,17 +9,22 @@ import (
 const errSharingViolation = syscall.Errno(32)
 
 // openLocked opens the lock file for this handle alone.
-func openLocked(path string, create bool) (*os.File, error) {
+func openLocked(path string) (*os.File, error) {
+	return openWithSharing(path, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, syscall.OPEN_ALWAYS)
+}
+
+// openShared opens the lock file along with other readers, but not while it is
+// locked. It does not create the file.
+func openShared(path string) (*os.File, error) {
+	return openWithSharing(path, syscall.GENERIC_READ, syscall.FILE_SHARE_READ, syscall.OPEN_EXISTING)
+}
+
+func openWithSharing(path string, access, sharing, disposition uint32) (*os.File, error) {
 	pointer, err := syscall.UTF16PtrFromString(extendedPath(path))
 	if err != nil {
 		return nil, err
 	}
-	disposition := uint32(syscall.OPEN_EXISTING)
-	if create {
-		disposition = syscall.OPEN_ALWAYS
-	}
-	handle, err := syscall.CreateFile(pointer, syscall.GENERIC_READ|syscall.GENERIC_WRITE,
-		0, nil, disposition, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	handle, err := syscall.CreateFile(pointer, access, sharing, nil, disposition, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if errors.Is(err, errSharingViolation) {
 		return nil, ErrBusy
 	}
