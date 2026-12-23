@@ -22,6 +22,7 @@ import (
 
 	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
+	"github.com/TheGeeKing/FileGot/internal/tvmaze"
 )
 
 const savedToken = "saved-secret-token"
@@ -66,6 +67,7 @@ func newFixture(t *testing.T) *fixture {
 		NewClient: func(token string) *tmdb.Client {
 			return tmdb.NewWithHTTPClient(token, server.URL, server.Client())
 		},
+		NewTVmaze: func() *tvmaze.Client { return tvmaze.NewWithHTTPClient(server.URL, server.Client()) },
 	}
 	return f
 }

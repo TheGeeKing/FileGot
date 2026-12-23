@@ -38,7 +38,7 @@ func (session *session) process(ctx context.Context, paths []string, result *rep
 		session.note("no video files found")
 		return nil
 	}
-	files = matcher.New(session.env.NewClient(options.TMDBToken)).Match(ctx, files, options)
+	files = matcher.New(session.env.NewClient(options.TMDBToken), session.env.NewTVmaze()).Match(ctx, files, options)
 	if err := cancelledOr(ctx, nil); err != nil {
 		return err
 	}
@@ -180,6 +180,7 @@ func complete(
 	failures, writeErrors := plan.WriteMetadata(ctx, metadata.NewWriter().WriteInPlace, operations, pending)
 	// Last, because writing metadata changes the modification time.
 	dateFailures := make(map[string]error)
+	var lost []string
 	if options.SetFileDates {
 		var named []string
 		for _, operation := range operations {
@@ -193,7 +194,9 @@ func complete(
 			}
 		}
 		var err error
-		if dateFailures, err = renamer.RestoreLostDates(named); err != nil {
+		if lost, err = renamer.LostDates(named); err != nil {
+			writeErrors = append(writeErrors, err)
+		} else if dateFailures, err = renamer.RestoreLostDates(lost); err != nil {
 			writeErrors = append(writeErrors, err)
 		}
 	}
@@ -202,6 +205,12 @@ func complete(
 		failure, dateFailure := failures[line.From], dateFailures[line.From]
 		if dateFailure != nil {
 			writeErrors = append(writeErrors, dateFailure)
+		}
+		// One of the two may have changed the file although the other failed.
+		_, written := pending[line.From]
+		if line.Status == statusMetadata &&
+			(written && failure == nil || dateFailure == nil && slices.Contains(lost, line.From)) {
+			result.Applied = true
 		}
 		switch {
 		case failure != nil:
@@ -229,7 +238,8 @@ func (session *session) options(organize bool) (settings.Settings, error) {
 	if token := strings.TrimSpace(session.env.Getenv(tokenVariable)); token != "" {
 		options.TMDBToken = token
 	}
-	if strings.TrimSpace(options.TMDBToken) == "" {
+	// TVmaze needs no token. Movies then fail one by one.
+	if options.TVProvider == media.ProviderTMDB && strings.TrimSpace(options.TMDBToken) == "" {
 		return options, errors.New("no TMDB token: enter one in the FileGot settings or set " + tokenVariable)
 	}
 	if err := session.store.Validate(options); err != nil {

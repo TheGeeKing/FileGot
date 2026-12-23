@@ -11,6 +11,7 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/cli"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
+	"github.com/TheGeeKing/FileGot/internal/tvmaze"
 )
 
 func main() {
@@ -29,6 +30,6 @@ func run() int {
 		Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
 		PreferencesPath: preferences, HistoryPath: history,
 		SetupErr:  errors.Join(preferencesErr, historyErr),
-		NewClient: tmdb.New,
+		NewClient: tmdb.New, NewTVmaze: tvmaze.New,
 	})
 }

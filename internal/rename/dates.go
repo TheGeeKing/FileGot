@@ -140,8 +140,9 @@ func (stored history) datesOf(path string) *fileDates {
 			}
 		}
 		for _, file := range batch.Files {
-			// Either the file left this name, or it was put back there.
-			if pathKey(file.From) == key {
+			// The file left this name. One that was put back has the dates of
+			// an earlier batch, if any.
+			if file.RevertedAt == nil && pathKey(file.From) == key {
 				return nil
 			}
 		}

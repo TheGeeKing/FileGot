@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/TheGeeKing/FileGot/internal/metadata"
@@ -21,6 +20,8 @@ var videoExtensions = map[string]struct{}{
 type DiscoverOptions struct {
 	Recursive    bool
 	IgnoreHidden bool
+	// Folders, if set, keeps the identities of the scanned folders.
+	Folders *Folders
 	// OnSkip, when set, is called once for each subfolder that cannot be fully
 	// read. The files that could be listed in it are still returned.
 	OnSkip func(folder string, err error)
@@ -37,9 +38,23 @@ func Discover(paths []string, options DiscoverOptions) ([]File, error) {
 
 // DiscoverContext is Discover, but fails once ctx is done.
 func DiscoverContext(ctx context.Context, paths []string, options DiscoverOptions) ([]File, error) {
-	seen := make(map[string]struct{})
+	folders := options.Folders
+	if folders == nil {
+		folders = NewFolders()
+	}
+	seen, skipped := folders.NewPathSet(), folders.NewPathSet()
+	scanned := make(map[string]struct{})
 	var files []File
 	var failures []error
+
+	addOnce := func(set *PathSet, absolute string) bool {
+		folder := filepath.Dir(absolute)
+		if _, done := scanned[folder]; !done {
+			scanned[folder] = struct{}{}
+			folders.scan(folder)
+		}
+		return set.Add(absolute)
+	}
 
 	add := func(path string) error {
 		absolute, err := filepath.Abs(path)
@@ -47,14 +62,12 @@ func DiscoverContext(ctx context.Context, paths []string, options DiscoverOption
 			return err
 		}
 		absolute = filepath.Clean(absolute)
-		key := pathKey(absolute)
-		if _, exists := seen[key]; exists {
-			return nil
-		}
 		if !IsVideo(absolute) || metadata.IsTemporary(absolute) {
 			return nil
 		}
-		seen[key] = struct{}{}
+		if !addOnce(seen, absolute) {
+			return nil
+		}
 		parsed := Parse(absolute)
 		status := Unmatched
 		message := ""
@@ -72,7 +85,12 @@ func DiscoverContext(ctx context.Context, paths []string, options DiscoverOption
 		}
 		info, err := os.Stat(path)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", path, err))
+			if target, linkErr := os.Readlink(path); linkErr == nil {
+				err = fmt.Errorf("%s is a link to %s, which cannot be opened: %w", path, target, err)
+			} else {
+				err = fmt.Errorf("%s: %w", path, err)
+			}
+			failures = append(failures, err)
 			continue
 		}
 		if !info.IsDir() {
@@ -82,7 +100,7 @@ func DiscoverContext(ctx context.Context, paths []string, options DiscoverOption
 			continue
 		}
 
-		root := filepath.Clean(path)
+		root := followedRoot(path)
 		err = walkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -95,12 +113,7 @@ func DiscoverContext(ctx context.Context, paths []string, options DiscoverOption
 				if err != nil {
 					return err
 				}
-				key := pathKey(absolute)
-				if _, exists := seen[key]; exists {
-					return nil
-				}
-				seen[key] = struct{}{}
-				if options.OnSkip != nil {
+				if addOnce(skipped, absolute) && options.OnSkip != nil {
 					options.OnSkip(current, walkErr)
 				}
 				return nil
@@ -123,19 +136,22 @@ func DiscoverContext(ctx context.Context, paths []string, options DiscoverOption
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			failures = append(failures, fmt.Errorf("scan %s: %w", root, err))
+			failures = append(failures, fmt.Errorf("scan %s: %w", path, err))
 		}
 	}
 
 	return files, errors.Join(failures...)
 }
 
-// pathKey is the same for every spelling of an absolute path.
-func pathKey(absolute string) string {
-	if runtime.GOOS == "windows" {
-		return strings.ToLower(absolute)
+// followedRoot returns path in the form that makes WalkDir follow it if it is a
+// link or a junction: with a trailing separator. Links below it are not followed,
+// so a scan cannot loop.
+func followedRoot(path string) string {
+	root := filepath.Clean(path)
+	if !os.IsPathSeparator(root[len(root)-1]) {
+		root += string(filepath.Separator)
 	}
-	return absolute
+	return root
 }
 
 func IsVideo(path string) bool {

@@ -25,6 +25,10 @@ type File struct {
 	// From is the original path and To the one the batch gave the file.
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Provider and ProviderID identify the match that named the file. Older
+	// batches lack them.
+	Provider   string `json:"provider,omitempty"`
+	ProviderID int    `json:"provider_id,omitempty"`
 	// RevertedAt is when the file was put back at From.
 	RevertedAt *time.Time `json:"reverted_at,omitempty"`
 	// Dates is nil for a file whose timestamps the batch did not change.
@@ -172,6 +176,11 @@ func (manager *Manager) problems(stored history, index int, files []int) map[int
 			problems[position] = "a later batch renamed this path; revert that batch first"
 		case errors.Is(err, fs.ErrNotExist):
 			problems[position] = "the renamed file is missing"
+			// As when its drive is disconnected, or a link to it was removed.
+			folder := filepath.Dir(file.To)
+			if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) {
+				problems[position] = fmt.Sprintf("the folder %s is not available", folder)
+			}
 		case putBack[pathKey(file.To)]:
 			problems[position] = "the renamed file was replaced by one that was reverted"
 		case err != nil:

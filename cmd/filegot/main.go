@@ -28,5 +28,8 @@ func main() {
 
 	store := settings.NewStore(a.Preferences())
 	renamer := rename.NewManager(historyPath)
-	ui.New(a, store, renamer).Run()
+	application := ui.New(a, store, renamer)
+	application.UseProfiles(settings.OpenProfiles(store, filepath.Join(filepath.Dir(historyPath), "profiles.json"),
+		filepath.Join(a.Storage().RootURI().Path(), "preferences.json")))
+	application.Run()
 }

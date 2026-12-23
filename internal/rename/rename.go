@@ -28,6 +28,10 @@ type Operation struct {
 	Date time.Time
 	// SetCreation extends Date to the creation time, where that can be set.
 	SetCreation bool
+	// Provider and ProviderID record the match in the history: an ID means
+	// nothing without its provider.
+	Provider   string
+	ProviderID int
 	// restore lets Revert move a file back to another directory.
 	restore bool
 }
@@ -40,7 +44,9 @@ type journalOperation struct {
 	// From. Names alone cannot tell: one file's To may be another one's From.
 	Placed bool `json:"placed,omitempty"`
 	// Dates is nil for a file whose timestamps are not changed.
-	Dates *fileDates `json:"dates,omitempty"`
+	Dates      *fileDates `json:"dates,omitempty"`
+	Provider   string     `json:"provider,omitempty"`
+	ProviderID int        `json:"provider_id,omitempty"`
 }
 
 // transaction is the batch of moves in progress. It is dropped once the moves
@@ -221,7 +227,10 @@ func (manager *Manager) prepare(operations []Operation) ([]journalOperation, []s
 		if err != nil {
 			return nil, nil, err
 		}
-		ops = append(ops, journalOperation{From: from, Temp: temp, To: to, Dates: dates})
+		ops = append(ops, journalOperation{
+			From: from, Temp: temp, To: to, Dates: dates,
+			Provider: operation.Provider, ProviderID: operation.ProviderID,
+		})
 	}
 	return ops, directories, nil
 }

@@ -137,6 +137,37 @@ func TestRevertConflictChangesNothing(t *testing.T) {
 	}
 }
 
+func TestRevertNamesAMissingFolder(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "Shows")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(filepath.Join(root, "rename.json"))
+	applyFiles(t, manager, folder, "a.mkv")
+	problem := func() string {
+		t.Helper()
+		batch, err := manager.Inspect(batchesOf(t, manager)[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return batch.Files[0].Problem
+	}
+
+	if err := os.Remove(filepath.Join(folder, "new a.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := problem(), "the renamed file is missing"; got != want {
+		t.Errorf("problem without the file = %q, want %q", got, want)
+	}
+	if err := os.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := problem(), "the folder "+folder+" is not available"; got != want {
+		t.Errorf("problem without the folder = %q, want %q", got, want)
+	}
+}
+
 func TestSwappedNamesRevertTogether(t *testing.T) {
 	root := t.TempDir()
 	left, right := filepath.Join(root, "left.mkv"), filepath.Join(root, "right.mkv")
@@ -362,4 +393,25 @@ func TestRevertDoesNotMoveAnotherRevertedFile(t *testing.T) {
 		t.Fatal("the file of another batch was moved")
 	}
 	assertFiles(t, root, map[string]string{"a.mkv": "first"})
+}
+
+func TestHistoryRecordsTheProviderOfEachMatch(t *testing.T) {
+	root := t.TempDir()
+	from, to := filepath.Join(root, "old.mkv"), filepath.Join(root, "new.mkv")
+	if err := os.WriteFile(from, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(root, "journal.json")
+	operation := Operation{From: from, To: to, Provider: "tvmaze", ProviderID: 180}
+	if err := NewManager(journal).Apply([]Operation{operation}); err != nil {
+		t.Fatal(err)
+	}
+	// Read from disk, as after a restart.
+	stored, err := NewManager(journal).load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file := stored.Batches[0].Files[0]; file.Provider != "tvmaze" || file.ProviderID != 180 {
+		t.Errorf("recorded match = %q %d, want tvmaze 180", file.Provider, file.ProviderID)
+	}
 }

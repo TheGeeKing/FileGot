@@ -22,7 +22,7 @@ var (
 	bracketPattern       = regexp.MustCompile(`[\[\{][^\]\}]*[\]\}]`)
 	emptyParenPattern    = regexp.MustCompile(`\(\s*\)`)
 	idContainerPattern   = regexp.MustCompile(`\[[^\]]+\]|\{[^}]+\}|\([^)]*\)`)
-	idMarkerPattern      = regexp.MustCompile(`(?i)^(?:(tmdb|tvdb)-([1-9]\d*)|(?:imdb-)?(tt\d+))$`)
+	idMarkerPattern      = regexp.MustCompile(`(?i)^(?:(tmdb|tvdb|tvmaze)(?:id)?[-=]([1-9]\d*)|(?:imdb(?:id)?[-=])?(tt\d+))$`)
 	spacePattern         = regexp.MustCompile(`\s+`)
 )
 
@@ -32,6 +32,8 @@ const (
 	TMDB IDSource = "tmdb"
 	TVDB IDSource = "tvdb"
 	IMDB IDSource = "imdb"
+	// TVMAZE is what {provider} writes for a TVmaze match.
+	TVMAZE IDSource = "tvmaze"
 )
 
 type Identifier struct {
@@ -203,11 +205,7 @@ func identifierIn(name string) (Identifier, bool) {
 		if marker[3] != "" {
 			return Identifier{Source: IMDB, Value: strings.ToLower(marker[3])}, true
 		}
-		source := TMDB
-		if strings.EqualFold(marker[1], "tvdb") {
-			source = TVDB
-		}
-		return Identifier{Source: source, Value: marker[2]}, true
+		return Identifier{Source: IDSource(strings.ToLower(marker[1])), Value: marker[2]}, true
 	}
 	return Identifier{}, false
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/TheGeeKing/FileGot/internal/cli"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
+	"github.com/TheGeeKing/FileGot/internal/tvmaze"
 )
 
 func TestCommandLineProposesTheSameNames(t *testing.T) {
@@ -74,6 +75,7 @@ func TestCommandLineProposesTheSameNames(t *testing.T) {
 		cli.Run(context.Background(), append([]string{"rename", "--json"}, paths...), cli.Environment{
 			Stdout: &stdout, Stderr: io.Discard, Getenv: func(string) string { return "" },
 			PreferencesPath: preferences, HistoryPath: filepath.Join(t.TempDir(), "history.json"),
+			NewTVmaze: tvmaze.New,
 			NewClient: func(token string) *tmdb.Client {
 				return tmdb.NewWithHTTPClient(token, server.URL, server.Client())
 			},

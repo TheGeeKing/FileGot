@@ -13,6 +13,7 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
+	"github.com/TheGeeKing/FileGot/internal/tvmaze"
 )
 
 const tokenVariable = "FILEGOT_TMDB_TOKEN"
@@ -55,6 +56,7 @@ type Environment struct {
 	// SetupErr is why those paths are not known.
 	SetupErr  error
 	NewClient func(token string) *tmdb.Client
+	NewTVmaze func() *tvmaze.Client
 }
 
 type session struct {

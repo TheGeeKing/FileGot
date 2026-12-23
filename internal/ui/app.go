@@ -35,6 +35,7 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/rename"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
+	"github.com/TheGeeKing/FileGot/internal/tvmaze"
 	"github.com/TheGeeKing/FileGot/internal/update"
 )
 
@@ -46,6 +47,9 @@ type Application struct {
 	app            fyne.App
 	window         fyne.Window
 	settings       *settings.Store
+	profiles       *settings.Profiles
+	filesProfile   string
+	filesSettings  settings.Settings
 	renamer        *rename.Manager
 	metadataWriter *metadata.Writer
 	updates        *update.Client
@@ -67,8 +71,10 @@ type Application struct {
 	clientMu    sync.Mutex
 	clientToken string
 	client      *tmdb.Client
+	tvmaze      *tvmaze.Client
 
 	files           []media.File
+	folders         *media.Folders
 	table           *fileTable
 	empty           fyne.CanvasObject
 	status          *widget.Label
@@ -100,7 +106,8 @@ type Application struct {
 func New(app fyne.App, store *settings.Store, renamer *rename.Manager) *Application {
 	application := &Application{
 		app: app, window: app.NewWindow("FileGot"), settings: store, renamer: renamer,
-		metadataWriter: metadata.NewWriter(), updates: update.NewClient(),
+		folders:        media.NewFolders(),
+		metadataWriter: metadata.NewWriter(), tvmaze: tvmaze.New(), updates: update.NewClient(),
 		executable: currentExecutable, discover: media.Discover,
 		selected: -1, selectedRows: make(map[int]bool), selectionAnchor: -1, sortColumn: -1,
 	}
@@ -122,10 +129,16 @@ func (application *Application) Run() {
 }
 
 func (application *Application) offerRecovery() {
+	application.offerRecoveryThen(func() {})
+}
+
+// offerRecoveryThen calls next once the user has answered.
+func (application *Application) offerRecoveryThen(next func()) {
 	dialog.ShowConfirm(
 		"Interrupted rename",
 		"FileGot found an interrupted rename operation. Put the files back as they were before it started?",
 		func(recover bool) {
+			defer next()
 			if !recover {
 				return
 			}
@@ -232,16 +245,13 @@ func (application *Application) build() {
 	application.organizeButton = widget.NewButtonWithIcon("Organize", theme.FolderIcon(), application.confirmOrganize)
 	application.metadataButton = widget.NewButtonWithIcon("Write Metadata", theme.DocumentSaveIcon(), application.writeMetadata)
 	application.historyButton = widget.NewButtonWithIcon("History", theme.HistoryIcon(), application.showHistory)
-	showSettings := func() {
-		ShowSettings(application.app, application.settings, application.refreshNames)
-	}
 	application.window.SetMainMenu(fyne.NewMainMenu(
 		fyne.NewMenu(
 			"File",
 			fyne.NewMenuItemWithIcon("Add File", theme.FileIcon(), application.addFile),
 			fyne.NewMenuItemWithIcon("Add Folder", theme.FolderOpenIcon(), application.addFolder),
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItemWithIcon("Settings", theme.SettingsIcon(), showSettings),
+			fyne.NewMenuItemWithIcon("Settings", theme.SettingsIcon(), func() { application.openSettings(false) }),
 		),
 		fyne.NewMenu(
 			"Help",
@@ -324,6 +334,11 @@ func (application *Application) runQueued() {
 
 // refreshNames applies saved settings to the proposed names.
 func (application *Application) refreshNames() {
+	application.refreshNamesThen("Settings saved.")
+}
+
+// refreshNamesThen shows status once the names are up to date.
+func (application *Application) refreshNamesThen(status string) {
 	application.whenIdle(func() {
 		application.busy = true
 		application.setStatus("Refreshing names…")
@@ -338,7 +353,7 @@ func (application *Application) refreshNames() {
 					application.updateButtons()
 					return
 				}
-				application.setStatus("Settings saved.")
+				application.setStatus(status)
 				application.refresh()
 			})
 		})
@@ -507,7 +522,8 @@ func (application *Application) importShow() {
 		dialog.ShowError(err, application.window)
 		return
 	}
-	client := application.tmdbClient(options.TMDBToken)
+	client := application.tvProvider(options)
+	providerName := options.TVProvider.Label()
 	queryEntry := xwidget.NewCompletionEntry(nil)
 	queryEntry.SetPlaceHolder("TV show title")
 	showSelect := widget.NewSelect(nil, nil)
@@ -524,7 +540,7 @@ func (application *Application) importShow() {
 	requestGeneration := 0
 	closed := false
 
-	searchButton := widget.NewButton("Search TMDB", nil)
+	searchButton := widget.NewButton("Search "+providerName, nil)
 	loadSeasonsButton := widget.NewButton("Load Seasons", nil)
 	importButton := widget.NewButtonWithIcon("Import", theme.ContentAddIcon(), nil)
 	cancelButton := widget.NewButton("Cancel Request", func() {
@@ -570,8 +586,8 @@ func (application *Application) importShow() {
 		ctx, cancel := context.WithCancel(context.Background())
 		application.cancel = cancel
 		setRequestState(true)
-		message.SetText("Searching TMDB…")
-		go func() {
+		message.SetText("Searching " + providerName + "…")
+		application.tasks.Go(func() {
 			results, err := client.SearchTV(ctx, query, 0, options.Language, options.IncludeAdult)
 			fyne.Do(func() {
 				if generation != requestGeneration {
@@ -594,7 +610,7 @@ func (application *Application) importShow() {
 				episodes = nil
 				labels := make([]string, len(results))
 				for index, show := range results {
-					labels[index] = fmt.Sprintf("%s (%s) — TMDB %d", show.Name, optionalDateYear(show.FirstAirDate), show.ID)
+					labels[index] = importLabel(show)
 				}
 				changingSelection = true
 				showSelect.SetOptions(labels)
@@ -610,7 +626,7 @@ func (application *Application) importShow() {
 				message.SetText("")
 				queryEntry.ShowCompletion()
 			})
-		}()
+		})
 	}
 
 	loadSeasonsButton.OnTapped = func() {
@@ -628,8 +644,9 @@ func (application *Application) importShow() {
 		application.cancel = cancel
 		setRequestState(true)
 		message.SetText("Loading seasons…")
-		go func() {
-			results, err := client.ShowSeasons(ctx, shows[selected].ID, options.Language)
+		showID := shows[selected].ID
+		application.tasks.Go(func() {
+			results, err := client.ShowSeasons(ctx, showID, options.Language)
 			fyne.Do(func() {
 				if generation != requestGeneration {
 					return
@@ -656,7 +673,7 @@ func (application *Application) importShow() {
 				message.SetText("Choose one season or All seasons; episodes load automatically.")
 				application.window.Canvas().Focus(seasonSelect)
 			})
-		}()
+		})
 	}
 
 	loadEpisodes := func() {
@@ -689,9 +706,10 @@ func (application *Application) importShow() {
 		application.cancel = cancel
 		setRequestState(true)
 		message.SetText("Loading episodes…")
-		go func(show tmdb.Show) {
-			loaded, err := loadShowEpisodes(ctx, client, show.ID, numbers, options.Language)
-			loaded = assignShowEpisodeNumbers(loaded, seasons)
+		showID, knownSeasons := shows[showIndex].ID, seasons
+		application.tasks.Go(func() {
+			loaded, err := loadShowEpisodes(ctx, client, showID, numbers, options.Language)
+			loaded = assignShowEpisodeNumbers(loaded, knownSeasons)
 			fyne.Do(func() {
 				if generation != requestGeneration {
 					return
@@ -722,7 +740,7 @@ func (application *Application) importShow() {
 				message.SetText("Episodes are ready. Choose what to import, then select Import.")
 				application.window.Canvas().Focus(episodeSelect)
 			})
-		}(shows[showIndex])
+		})
 	}
 
 	importButton.OnTapped = func() {
@@ -768,7 +786,7 @@ func (application *Application) importShow() {
 
 	queueSearch := func(query string) {
 		for index, show := range shows {
-			label := fmt.Sprintf("%s (%s) — TMDB %d", show.Name, optionalDateYear(show.FirstAirDate), show.ID)
+			label := importLabel(show)
 			if query == label {
 				queryEntry.HideCompletion()
 				showSelect.SetSelectedIndex(index)
@@ -845,7 +863,7 @@ func (application *Application) addPathsNow(paths []string) {
 	var skipped []string
 	var skipErr error
 	discovered, err := application.discover(paths, media.DiscoverOptions{
-		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden,
+		Recursive: options.ScanSubfolders, IgnoreHidden: options.IgnoreHidden, Folders: application.folders,
 		OnSkip: func(folder string, err error) {
 			skipped = append(skipped, folder)
 			skipErr = err
@@ -859,16 +877,20 @@ func (application *Application) addPathsNow(paths []string) {
 		return
 	}
 
-	existing := make(map[string]struct{}, len(application.files))
+	if !slices.ContainsFunc(application.files, hasMatch) {
+		application.filesFollow(application.activeProfile(), options)
+	}
+	existing := application.folders.NewPathSet()
 	for _, file := range application.files {
-		existing[pathKey(file.Path)] = struct{}{}
+		if file.Path != "" {
+			existing.Add(file.Path)
+		}
 	}
 	added := 0
 	for _, file := range discovered {
-		if _, duplicate := existing[pathKey(file.Path)]; duplicate {
+		if !existing.Add(file.Path) {
 			continue
 		}
-		existing[pathKey(file.Path)] = struct{}{}
 		application.files = append(application.files, file)
 		added++
 	}
@@ -876,12 +898,16 @@ func (application *Application) addPathsNow(paths []string) {
 	if len(skipped) > 0 {
 		status += fmt.Sprintf("; %d subfolder(s) could not be fully read", len(skipped))
 	}
-	application.setStatus(status + ".")
+	status += "."
+	if listed := len(discovered) - added; listed > 0 {
+		status += fmt.Sprintf(" %d already in the list.", listed)
+	}
+	application.setStatus(status)
 	application.reconcileExpectedEpisodes()
 	application.refresh()
 
 	if added > 0 && options.AutoMatch {
-		if options.TMDBToken == "" {
+		if options.TVProvider == media.ProviderTMDB && options.TMDBToken == "" {
 			application.setStatus("Files added. Enter your TMDB token in Settings to match them.")
 			return
 		}
@@ -927,15 +953,18 @@ func (application *Application) importEpisodes(show tmdb.Show, episodes []tmdb.E
 	imported := make([]media.File, 0, len(episodes))
 	for _, episode := range episodes {
 		candidate := media.Candidate{
-			ID: show.ID, Kind: media.Episode, Title: title, OriginalTitle: show.OriginalName,
+			Provider: show.Provider, ID: show.ID, Kind: media.Episode, Title: title, OriginalTitle: show.OriginalName,
 			SeriesYear: dateYear(show.FirstAirDate), Season: episode.SeasonNumber, Episode: episode.EpisodeNumber,
 			EpisodeTitle: episode.Name, OriginalEpisodeTitle: episode.OriginalName,
-			EpisodeTMDBID: episode.ID, AirDate: episode.AirDate, Overview: episode.Overview,
+			AirDate: episode.AirDate, Overview: episode.Overview,
 			PosterPath: show.PosterPath, OriginalLanguage: show.OriginalLanguage,
 			ShowEpisode: chooseShowEpisode(
 				episode.ShowEpisode,
 				showEpisodes[episodePositionKey(episode.SeasonNumber, episode.EpisodeNumber)],
 			),
+		}
+		if show.Provider == media.ProviderTMDB {
+			candidate.EpisodeTMDBID = episode.ID
 		}
 		if options.PreferOriginalTitle && episode.OriginalName != "" {
 			candidate.EpisodeTitle = episode.OriginalName
@@ -1352,7 +1381,7 @@ func (application *Application) expectedAlignment(localIndices []int, expectedIn
 	target := application.files[expectedIndex].Candidate
 	slots := make([]episodeAlignmentSlot, 0)
 	for index, file := range application.files {
-		if !file.Imported || file.Candidate.ID != target.ID || file.Candidate.Kind != media.Episode {
+		if !file.Imported || file.Candidate.TitleID() != target.TitleID() {
 			continue
 		}
 		slots = append(slots, episodeAlignmentSlot{index: index, candidate: file.Candidate, expected: file.IsExpectedEpisode()})
@@ -1411,7 +1440,7 @@ func (application *Application) alignExpectedEpisodes(localIndices []int, expect
 			if file.Path == localPaths[index] && !file.Imported {
 				localIndex = fileIndex
 			}
-			if file.IsExpectedEpisode() && file.Candidate.ID == slot.candidate.ID &&
+			if file.IsExpectedEpisode() && file.Candidate.TitleID() == slot.candidate.TitleID() &&
 				file.Candidate.Season == slot.candidate.Season && file.Candidate.Episode == slot.candidate.Episode {
 				destinationIndex = fileIndex
 			}
@@ -1510,7 +1539,11 @@ func pairEpisode(local, expected media.File, options settings.Settings) (media.F
 }
 
 func expectedKey(candidate media.Candidate) string {
-	return fmt.Sprintf("%d/%d/%d", candidate.ID, candidate.Season, candidate.Episode)
+	return fmt.Sprintf("%s/%d/%d/%d", candidate.Provider.Key(), candidate.ID, candidate.Season, candidate.Episode)
+}
+
+func importLabel(show tmdb.Show) string {
+	return fmt.Sprintf("%s (%s) — %s %d", show.Name, optionalDateYear(show.FirstAirDate), show.Provider.Label(), show.ID)
 }
 
 func dateYear(value string) int {
@@ -1534,7 +1567,7 @@ func selectedSeasonNumbers(seasons []tmdb.Season, includeSpecials bool) []int {
 
 func loadShowEpisodes(
 	ctx context.Context,
-	client *tmdb.Client,
+	client matcher.TVProvider,
 	showID int,
 	seasons []int,
 	language string,
@@ -1598,15 +1631,16 @@ func (application *Application) startMatch() {
 		return
 	}
 
+	profile := application.activeProfile()
 	ctx, cancel := context.WithCancel(context.Background())
 	application.cancel = cancel
 	application.busy = true
-	application.setStatus("Matching files with TMDB…")
+	application.setStatus("Matching files…")
 	application.updateButtons()
 
 	input := append([]media.File(nil), application.files...)
 	application.tasks.Go(func() {
-		engine := matcher.New(application.tmdbClient(options.TMDBToken))
+		engine := application.matcher(options)
 		results := engine.Match(ctx, input, options)
 		application.markMetadataPending(results)
 		fyne.Do(func() {
@@ -1621,6 +1655,13 @@ func (application *Application) startMatch() {
 					application.clearSelection()
 				}
 				application.files = results
+				// Match leaves imported episodes as they are, and a reviewed match
+				// that it could not refresh, with a message.
+				if !slices.ContainsFunc(results, func(file media.File) bool {
+					return file.Imported || file.Reviewed.ID != 0 && file.Message != ""
+				}) {
+					application.filesFollow(profile, options)
+				}
 				application.setStatus(matchSummary(results))
 			}
 			application.refresh()
@@ -1641,6 +1682,8 @@ func (application *Application) reviewSelected() {
 	candidates := reviewCandidates(file.Candidates)
 	// reviewed carries the episode numbers entered in the manual search to Resolve.
 	reviewed := file.Parsed
+	// searched are the titles that candidates were searched with.
+	searched := append(media.ParentHints(file.Path), file.Parsed)
 	selected := -1
 	message := widget.NewLabel(fmt.Sprintf("Select the best match for %q.", file.Parsed.Query))
 	message.Wrapping = fyne.TextWrapWord
@@ -1660,7 +1703,7 @@ func (application *Application) reviewSelected() {
 			row := object.(*fyne.Container)
 			poster := canvas.NewImageFromResource(theme.FileImageIcon())
 			if candidate.PosterPath != "" {
-				poster = canvas.NewImageFromURI(storage.NewURI("https://image.tmdb.org/t/p/w154" + candidate.PosterPath))
+				poster = canvas.NewImageFromURI(storage.NewURI(posterURL(candidate.PosterPath)))
 			}
 			poster.FillMode = canvas.ImageFillContain
 			poster.SetMinSize(fyne.NewSize(40, 60))
@@ -1670,7 +1713,11 @@ func (application *Application) reviewSelected() {
 			if candidate.Kind == media.Episode {
 				year = candidate.SeriesYear
 			}
-			text.Objects[0].(*widget.Label).SetText(fmt.Sprintf("%s (%d)", candidate.Title, year))
+			title := fmt.Sprintf("%s (%d)", candidate.Title, year)
+			if candidate.Kind == media.Episode {
+				title += " — " + candidate.Provider.Label()
+			}
+			text.Objects[0].(*widget.Label).SetText(title)
 			text.Objects[1].(*widget.Label).SetText(truncate(candidate.Overview, 90))
 			row.Refresh()
 		},
@@ -1679,7 +1726,7 @@ func (application *Application) reviewSelected() {
 	if len(candidates) > 0 {
 		candidateList.Select(0)
 	} else {
-		message.SetText("No matches are available. Search TMDB below.")
+		message.SetText("No matches are available. Search below.")
 	}
 
 	reviewCtx, cancelReview := context.WithCancel(context.Background())
@@ -1697,17 +1744,20 @@ func (application *Application) reviewSelected() {
 			return
 		}
 		input := append([]media.File(nil), application.files...)
-		indices := []int{index}
-		if selectedCandidate.Kind == media.Episode && file.Parsed.Kind == media.Episode {
-			indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
-		}
-		input[index].Parsed = reviewed
+		parsed := reviewed
 		if selectedCandidate.Kind == media.Movie {
-			input[index].Parsed = media.Parsed{Kind: media.Movie, Query: file.Parsed.Query, Year: file.Parsed.Year}
+			parsed = media.Parsed{Kind: media.Movie, Query: file.Parsed.Query, Year: file.Parsed.Year}
 		}
+		offered, titles := candidates, searched
 		message.SetText("Loading metadata…")
 		application.tasks.Go(func() {
-			engine := matcher.New(application.tmdbClient(options.TMDBToken))
+			engine := application.matcher(options)
+			indices := []int{index}
+			if selectedCandidate.Kind == media.Episode && file.Parsed.Kind == media.Episode {
+				selectedCandidate = engine.WithAliases(reviewCtx, selectedCandidate, offered, titles)
+				indices = matcher.EpisodeGroupIndices(input, index, selectedCandidate)
+			}
+			input[index].Parsed = parsed
 			resolved := engine.ResolveGroup(reviewCtx, input, indices, selectedCandidate, options)
 			if resolved[index].Status != media.Ready {
 				resolved[index].Parsed = file.Parsed
@@ -1746,103 +1796,143 @@ func (application *Application) reviewSelected() {
 		})
 		buttons = append(buttons, pairButton)
 	}
-	top := fyne.CanvasObject(message)
-	if len(candidates) == 0 {
-		titleEntry := widget.NewEntry()
-		titleEntry.SetText(file.Parsed.Query)
-		yearEntry := widget.NewEntry()
-		yearEntry.SetText(optionalNumber(file.Parsed.Year))
-		idEntry := widget.NewEntry()
-		idEntry.SetPlaceHolder("Optional")
-		seasonEntry, episodeEntry := widget.NewEntry(), widget.NewEntry()
-		if file.Parsed.ShowEpisode > 0 {
-			episodeEntry.SetPlaceHolder(fmt.Sprintf("E%02d", file.Parsed.ShowEpisode))
-		} else if file.Parsed.Kind == media.Episode || file.Parsed.Episode > 0 {
-			seasonEntry.SetText(strconv.Itoa(file.Parsed.Season))
-			episodeEntry.SetText(episodeNumbers(file.Parsed))
-		}
-		kindSelect := widget.NewSelect([]string{"Movie", "TV series"}, func(kind string) {
-			for _, entry := range []*widget.Entry{seasonEntry, episodeEntry} {
-				if kind == "TV series" {
-					entry.Enable()
-				} else {
-					entry.Disable()
-				}
-			}
-		})
-		kindSelect.SetSelected("Movie")
-		if file.Parsed.Kind == media.Episode {
-			kindSelect.SetSelected("TV series")
-		}
-		var searchControls *fyne.Container
-		searchButton := widget.NewButtonWithIcon("Search", theme.SearchIcon(), nil)
-		searchButton.OnTapped = func() {
-			parsed, tmdbID, err := manualSearchParsed(
-				titleEntry.Text, yearEntry.Text, kindSelect.Selected,
-				seasonEntry.Text, episodeEntry.Text, idEntry.Text, file.Parsed,
-			)
-			if err != nil {
-				message.SetText(err.Error())
-				return
-			}
-			reviewed = file.Parsed
-			if parsed.Kind == media.Episode {
-				reviewed = parsed
-				reviewed.Query, reviewed.Year = file.Parsed.Query, file.Parsed.Year
-			}
-			setEnabled(searchButton, false)
-			message.SetText("Searching TMDB…")
-			application.tasks.Go(func() {
-				engine := matcher.New(application.tmdbClient(options.TMDBToken))
-				var found []media.Candidate
-				if tmdbID > 0 {
-					candidate, lookupErr := engine.Lookup(reviewCtx, parsed, tmdbID, options)
-					err = lookupErr
-					if err == nil {
-						found = []media.Candidate{candidate}
-					}
-				} else {
-					found, err = engine.Search(reviewCtx, parsed, options)
-				}
-				fyne.Do(func() {
-					if reviewCtx.Err() != nil {
-						return
-					}
-					setEnabled(searchButton, true)
-					if err != nil {
-						message.SetText("Search failed: " + err.Error())
-						return
-					}
-					candidates = reviewCandidates(found)
-					selected = -1
-					candidateList.UnselectAll()
-					candidateList.Refresh()
-					setEnabled(selectButton, len(candidates) > 0)
-					if len(candidates) == 0 {
-						message.SetText("No matches found. Try another title, year, or type.")
-						return
-					}
-					searchControls.Hide()
-					message.SetText(fmt.Sprintf("Found %d match(es). Choose one below.", len(candidates)))
-					candidateList.Select(0)
-				})
-			})
-		}
-		searchControls = container.NewVBox(
-			widget.NewForm(widget.NewFormItem("Title", titleEntry)),
-			container.NewGridWithColumns(
-				5,
-				container.NewVBox(widget.NewLabel("Year"), yearEntry),
-				container.NewVBox(widget.NewLabel("Type"), kindSelect),
-				container.NewVBox(widget.NewLabel("Season"), seasonEntry),
-				container.NewVBox(widget.NewLabel("Episode"), episodeEntry),
-				container.NewVBox(widget.NewLabel("TMDB ID"), idEntry),
-			),
-			container.NewCenter(searchButton),
-		)
-		top = container.NewVBox(message, searchControls)
+	titleEntry := widget.NewEntry()
+	titleEntry.SetText(file.Parsed.Query)
+	yearEntry := widget.NewEntry()
+	yearEntry.SetText(optionalNumber(file.Parsed.Year))
+	idEntry := widget.NewEntry()
+	idEntry.SetPlaceHolder("Optional")
+	seasonEntry, episodeEntry := widget.NewEntry(), widget.NewEntry()
+	if file.Parsed.ShowEpisode > 0 {
+		episodeEntry.SetPlaceHolder(fmt.Sprintf("E%02d", file.Parsed.ShowEpisode))
+	} else if file.Parsed.Kind == media.Episode || file.Parsed.Episode > 0 {
+		seasonEntry.SetText(strconv.Itoa(file.Parsed.Season))
+		episodeEntry.SetText(episodeNumbers(file.Parsed))
 	}
-	content := container.NewBorder(top, container.NewCenter(container.NewHBox(buttons...)), nil, nil, candidateList)
+	idLabel := widget.NewLabel("")
+	providerSelect := widget.NewSelect(providerLabels(), nil)
+	providerSelect.SetSelected(options.TVProvider.Label())
+	// Movies always come from TMDB.
+	showProvider := func(kind string) {
+		provider := media.ProviderTMDB
+		if kind == "TV series" {
+			provider = providerLabeled(providerSelect.Selected)
+			providerSelect.Enable()
+		} else {
+			providerSelect.Disable()
+		}
+		idLabel.SetText(provider.Label() + " ID")
+	}
+	kindSelect := widget.NewSelect([]string{"Movie", "TV series"}, func(kind string) {
+		for _, entry := range []*widget.Entry{seasonEntry, episodeEntry} {
+			if kind == "TV series" {
+				entry.Enable()
+			} else {
+				entry.Disable()
+			}
+		}
+		showProvider(kind)
+	})
+	providerSelect.OnChanged = func(string) { showProvider(kindSelect.Selected) }
+	kindSelect.SetSelected("Movie")
+	if file.Parsed.Kind == media.Episode {
+		kindSelect.SetSelected("TV series")
+	}
+	var content, searchControls *fyne.Container
+	// The search starts hidden behind this button while there are candidates.
+	var searchAgainButton *widget.Button
+	searchAgainButton = widget.NewButtonWithIcon("Search Again", theme.SearchIcon(), func() {
+		searchAgainButton.Hide()
+		searchControls.Show()
+		content.Refresh() // gives the controls their space
+	})
+	buttons = append(buttons, searchAgainButton)
+	searchButton := widget.NewButtonWithIcon("Search", theme.SearchIcon(), nil)
+	searchButton.OnTapped = func() {
+		parsed, id, err := manualSearchParsed(
+			titleEntry.Text, yearEntry.Text, kindSelect.Selected,
+			seasonEntry.Text, episodeEntry.Text, idEntry.Text, file.Parsed,
+		)
+		if err != nil {
+			message.SetText(err.Error())
+			return
+		}
+		entered := file.Parsed
+		if parsed.Kind == media.Episode {
+			entered = parsed
+			entered.Query, entered.Year = file.Parsed.Query, file.Parsed.Year
+		}
+		setEnabled(searchButton, false)
+		searchOptions := options
+		searchOptions.TVProvider = providerLabeled(providerSelect.Selected)
+		source := media.ProviderTMDB
+		if parsed.Kind == media.Episode {
+			source = searchOptions.TVProvider
+		}
+		message.SetText("Searching " + source.Label() + "…")
+		application.tasks.Go(func() {
+			engine := application.matcher(options)
+			var found []media.Candidate
+			if id > 0 {
+				candidate, lookupErr := engine.Lookup(reviewCtx, parsed, id, searchOptions)
+				err = lookupErr
+				if err == nil {
+					found = []media.Candidate{candidate}
+				}
+			} else {
+				found, err = engine.Search(reviewCtx, parsed, searchOptions)
+			}
+			fyne.Do(func() {
+				if reviewCtx.Err() != nil {
+					return
+				}
+				setEnabled(searchButton, true)
+				if err != nil {
+					message.SetText("Search failed: " + err.Error())
+					return
+				}
+				// A failed search keeps the earlier results and their numbers.
+				candidates, reviewed = reviewCandidates(found), entered
+				searched = nil // an ID names its show without a title
+				if id == 0 {
+					searched = []media.Parsed{parsed}
+				}
+				selected = -1
+				candidateList.UnselectAll()
+				candidateList.Refresh()
+				setEnabled(selectButton, len(candidates) > 0)
+				if len(candidates) == 0 {
+					message.SetText("No matches found. Try another title, year, or type.")
+					return
+				}
+				searchControls.Hide()
+				searchAgainButton.Show()
+				content.Refresh()
+				message.SetText(fmt.Sprintf("Found %d match(es). Choose one below.", len(candidates)))
+				candidateList.Select(0)
+			})
+		})
+	}
+	searchControls = container.NewVBox(
+		widget.NewForm(widget.NewFormItem("Title", titleEntry)),
+		container.NewGridWithColumns(
+			6,
+			container.NewVBox(widget.NewLabel("Year"), yearEntry),
+			container.NewVBox(widget.NewLabel("Type"), kindSelect),
+			container.NewVBox(widget.NewLabel("Season"), seasonEntry),
+			container.NewVBox(widget.NewLabel("Episode"), episodeEntry),
+			container.NewVBox(widget.NewLabel("TV provider"), providerSelect),
+			container.NewVBox(idLabel, idEntry),
+		),
+		container.NewCenter(searchButton),
+	)
+	if len(candidates) > 0 {
+		searchControls.Hide()
+	} else {
+		searchAgainButton.Hide()
+	}
+	top := container.NewVBox(message, searchControls)
+	content = container.NewBorder(top, container.NewCenter(container.NewHBox(buttons...)), nil, nil, candidateList)
 	title := "Select Movie"
 	if file.Parsed.Kind == media.Episode {
 		title = "Select TV Series"
@@ -2051,6 +2141,9 @@ func (application *Application) confirmRename() {
 		application.offerRecovery()
 		return
 	}
+	if application.profileChanged() {
+		return
+	}
 	count := application.renameCandidateCount()
 	apply := func() { application.applyRename() }
 	if application.settings.Load().ConfirmRename {
@@ -2240,7 +2333,7 @@ func (application *Application) metadataFiles() []media.File {
 
 func (application *Application) writeMetadata() {
 	files := application.metadataFiles()
-	if application.busy || len(files) == 0 {
+	if application.busy || len(files) == 0 || application.profileChanged() {
 		return
 	}
 	fields := application.embeddedMetadataFields()
@@ -2376,6 +2469,7 @@ func (application *Application) refreshProposedNames() error {
 			files[index].Message = ""
 		}
 	}
+	application.markMetadataPending(files)
 	application.files = files
 	return nil
 }
@@ -2398,7 +2492,7 @@ func (application *Application) canRename() bool {
 	if application.busy {
 		return false
 	}
-	return application.renameCandidateCount() > 0
+	return application.renameCandidateCount() > 0 || application.profileOutdated()
 }
 
 func (application *Application) renameCandidateCount() int {
@@ -2698,8 +2792,8 @@ func manualSearchParsed(
 	}
 	tmdbID := 0
 	if strings.TrimSpace(id) != "" {
-		if tmdbID, err = parseRequiredNumber("TMDB ID", id); err != nil || tmdbID == 0 {
-			return parsed, 0, fmt.Errorf("TMDB ID must be a positive number")
+		if tmdbID, err = parseRequiredNumber("ID", id); err != nil || tmdbID == 0 {
+			return parsed, 0, fmt.Errorf("the ID must be a positive number")
 		}
 		return parsed, tmdbID, nil
 	}

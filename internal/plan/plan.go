@@ -24,7 +24,10 @@ func Rename(files []media.File) []rename.Operation {
 		if file.Path == "" || file.Status != media.Ready || filepath.Base(file.Path) == file.Proposed {
 			continue
 		}
-		operations = append(operations, rename.Operation{From: file.Path, To: matcher.Destination(file)})
+		operations = append(operations, rename.Operation{
+			From: file.Path, To: matcher.Destination(file),
+			Provider: file.Candidate.Provider.Key(), ProviderID: file.Candidate.ID,
+		})
 	}
 	return operations
 }
@@ -41,7 +44,7 @@ func Organize(files []media.File, options settings.Settings) (operations []renam
 			skipped++
 			continue
 		}
-		folders, err := media.LibraryFolders(file.Candidate, options.SpecialsFolder)
+		folders, err := options.LibraryFolders(file.Candidate)
 		if err != nil {
 			return nil, 0, fmt.Errorf("%s: %w", file.Path, err)
 		}
@@ -52,7 +55,10 @@ func Organize(files []media.File, options settings.Settings) (operations []renam
 			filepath.Base(file.Path) == file.Proposed {
 			continue
 		}
-		operations = append(operations, rename.Operation{From: file.Path, To: destination, Root: filepath.Clean(root)})
+		operations = append(operations, rename.Operation{
+			From: file.Path, To: destination, Root: filepath.Clean(root),
+			Provider: file.Candidate.Provider.Key(), ProviderID: file.Candidate.ID,
+		})
 	}
 	return operations, skipped, nil
 }
@@ -169,6 +175,12 @@ func EmbeddedMetadata(file media.File, fields metadata.WriteFields) metadata.Val
 		values.Episode = candidate.Episode
 		values.TMDBID = candidate.EpisodeTMDBID
 		values.IsEpisode = true
+	}
+	if candidate.Provider != media.ProviderTMDB {
+		// Only TMDB matches have these, so old ones describe another match.
+		values.Cleared = metadata.WriteFields{
+			OriginalTitle: true, LawRating: true, Directors: true, Writers: true, Actors: true, TMDBID: true,
+		}
 	}
 	return values.Filtered(fields)
 }

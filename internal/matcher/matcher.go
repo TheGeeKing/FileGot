@@ -15,22 +15,28 @@ import (
 	"github.com/TheGeeKing/FileGot/internal/mediainfo"
 	"github.com/TheGeeKing/FileGot/internal/settings"
 	"github.com/TheGeeKing/FileGot/internal/tmdb"
+	"github.com/TheGeeKing/FileGot/internal/tv"
 )
 
 var nonAlphanumeric = regexp.MustCompile(`[^\pL\pN]+`)
 
 type Matcher struct {
-	client *tmdb.Client
+	client      *tmdb.Client // movies, and details only TMDB has
+	tvProviders []TVProvider
 }
 
-func New(client *tmdb.Client) *Matcher {
-	return &Matcher{client: client}
+// New returns a matcher that takes series from TMDB or, when the settings or a
+// match name one of them, from others.
+func New(client *tmdb.Client, others ...TVProvider) *Matcher {
+	return &Matcher{client: client, tvProviders: append([]TVProvider{client}, others...)}
 }
 
 func (matcher *Matcher) Match(ctx context.Context, input []media.File, options settings.Settings) []media.File {
 	files := append([]media.File(nil), input...)
 	semaphore := make(chan struct{}, 4)
 	var wait sync.WaitGroup
+
+	links := matcher.linkIdentifiers(ctx, files, options, semaphore)
 
 	var tvGroups [][]int
 	var movieIndices []int
@@ -47,7 +53,13 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 			settled[index] = true
 			continue
 		}
-		if _, ok := media.IDHint(files[index].Path); ok {
+		identifier, hinted := media.IDHint(files[index].Path)
+		provider := options.TVProvider
+		if files[index].Parsed.Kind == media.Movie {
+			provider = media.ProviderTMDB
+		}
+		if _, linked := links[identifier]; hinted && (linked && files[index].Parsed.Kind == media.Episode ||
+			ownIDs(identifier.Source, provider)) {
 			hintedIndices = append(hintedIndices, index)
 			settled[index] = true
 			continue
@@ -112,12 +124,12 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 							setUnnumberedSpecial(&files[index])
 						} else if len(candidates) > 0 {
 							files[index].Status = media.Review
-							files[index].Message = "choose a TMDB series"
+							files[index].Message = "choose a " + options.TVProvider.Label() + " series"
 						} else if err != nil {
 							setError(&files[index], err)
 						} else {
 							files[index].Status = media.Unmatched
-							files[index].Message = "no TMDB results"
+							files[index].Message = "no " + options.TVProvider.Label() + " results"
 						}
 					}
 				}
@@ -135,7 +147,11 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 			defer wait.Done()
 			withLimit(ctx, semaphore, func() {
 				identifier, _ := media.IDHint(files[index].Path)
-				candidate, err := matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
+				candidate, linked := links[identifier]
+				var err error
+				if !linked || files[index].Parsed.Kind != media.Episode {
+					candidate, err = matcher.LookupIdentifier(ctx, files[index].Parsed, identifier, options)
+				}
 				if err != nil {
 					setError(&files[index], err)
 					return
@@ -158,10 +174,13 @@ func (matcher *Matcher) Match(ctx context.Context, input []media.File, options s
 }
 
 // refreshReviewed applies the current settings, such as the language, to the
-// match chosen in Review. A failure only leaves a message on the file.
+// match chosen in Review, which stays with its provider. A failure only leaves a message on the file.
 func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, options settings.Settings) media.File {
 	parsed := file.Parsed
 	parsed.Kind = file.Reviewed.Kind
+	if parsed.Kind == media.Episode {
+		options.TVProvider = file.Reviewed.Provider
+	}
 	candidate, err := matcher.Lookup(ctx, parsed, file.Reviewed.ID, options)
 	if err != nil {
 		file.Message = "could not refresh the reviewed match: " + err.Error()
@@ -179,6 +198,7 @@ func (matcher *Matcher) refreshReviewed(ctx context.Context, file media.File, op
 	return refreshed
 }
 
+// Search returns the titles that a provider finds, without their aliases.
 func (matcher *Matcher) Search(ctx context.Context, parsed media.Parsed, options settings.Settings) ([]media.Candidate, error) {
 	switch parsed.Kind {
 	case media.Movie:
@@ -192,20 +212,18 @@ func (matcher *Matcher) Search(ctx context.Context, parsed media.Parsed, options
 		}
 		return candidates, nil
 	case media.Episode:
-		results, err := matcher.client.SearchTV(ctx, parsed.Query, parsed.Year, options.Language, options.IncludeAdult)
+		provider, err := matcher.tvProvider(options.TVProvider)
 		if err != nil {
 			return nil, err
 		}
-		candidates := make([]media.Candidate, 0, len(results))
-		for _, result := range results {
-			candidates = append(candidates, showCandidate(result, parsed, options))
-		}
-		return candidates, nil
+		return searchShows(ctx, provider, parsed, options)
 	default:
 		return nil, fmt.Errorf("unsupported media kind %q", parsed.Kind)
 	}
 }
 
+// Lookup returns the title with an ID of the provider that options select for
+// its kind.
 func (matcher *Matcher) Lookup(
 	ctx context.Context,
 	parsed media.Parsed,
@@ -217,7 +235,11 @@ func (matcher *Matcher) Lookup(
 		result, err := matcher.client.MovieDetails(ctx, id, options.Language)
 		return movieCandidate(result, options), err
 	case media.Episode:
-		result, err := matcher.client.ShowDetails(ctx, id, options.Language)
+		provider, err := matcher.tvProvider(options.TVProvider)
+		if err != nil {
+			return media.Candidate{}, err
+		}
+		result, err := provider.ShowDetails(ctx, id, options.Language)
 		return showCandidate(result, parsed, options), err
 	default:
 		return media.Candidate{}, fmt.Errorf("unsupported media kind %q", parsed.Kind)
@@ -230,10 +252,10 @@ func (matcher *Matcher) LookupIdentifier(
 	identifier media.Identifier,
 	options settings.Settings,
 ) (media.Candidate, error) {
-	if identifier.Source == media.TMDB {
+	if identifier.Source == media.TMDB || identifier.Source == media.TVMAZE {
 		id, err := strconv.Atoi(identifier.Value)
 		if err != nil {
-			return media.Candidate{}, fmt.Errorf("invalid TMDB ID %q", identifier.Value)
+			return media.Candidate{}, fmt.Errorf("invalid %s ID %q", identifier.Source, identifier.Value)
 		}
 		return matcher.Lookup(ctx, parsed, id, options)
 	}
@@ -267,9 +289,10 @@ func movieCandidate(result tmdb.Movie, options settings.Settings) media.Candidat
 	}
 }
 
-func showCandidate(result tmdb.Show, parsed media.Parsed, options settings.Settings) media.Candidate {
+func showCandidate(result tv.Show, parsed media.Parsed, options settings.Settings) media.Candidate {
 	return media.Candidate{
-		ID: result.ID, Kind: media.Episode, Title: chooseTitle(result.Name, result.OriginalName, options.PreferOriginalTitle),
+		Provider: result.Provider,
+		ID:       result.ID, Kind: media.Episode, Title: chooseTitle(result.Name, result.OriginalName, options.PreferOriginalTitle),
 		OriginalTitle: result.OriginalName, SeriesYear: dateYear(result.FirstAirDate),
 		PosterPath: result.PosterPath, Overview: result.Overview,
 		Season: parsed.Season, Episode: parsed.Episode,
@@ -292,7 +315,7 @@ func (matcher *Matcher) ResolveGroup(
 		}
 		files[index] = matcher.Resolve(ctx, files[index], candidate, options)
 		// Kept on failure too, so that a later match tries this choice again.
-		files[index].Reviewed = media.TitleID{ID: candidate.ID, Kind: candidate.Kind}
+		files[index].Reviewed = candidate.TitleID()
 	}
 	if ctx.Err() != nil {
 		return input
@@ -422,13 +445,14 @@ func (matcher *Matcher) searchEpisodeGroup(
 		if !done {
 			withLimit(ctx, semaphore, func() {
 				result.candidates, result.err = matcher.Search(ctx, parsed, options)
+				matcher.addAliases(ctx, parsed, result.candidates, options)
 			})
 			searched[key] = result
 		}
 		return result.candidates, result.err
 	}
 	seenQueries := make(map[string]struct{})
-	seenCandidates := make(map[int]struct{})
+	seenCandidates := make(map[media.TitleID]struct{})
 	var fromFolders, fromFilenames []media.Candidate
 	var lastErr error
 	for _, index := range indices {
@@ -462,8 +486,8 @@ func (matcher *Matcher) searchEpisodeGroup(
 				return found, selected, parsed, true, nil
 			}
 			for _, candidate := range found {
-				if _, seen := seenCandidates[candidate.ID]; !seen {
-					seenCandidates[candidate.ID] = struct{}{}
+				if _, seen := seenCandidates[candidate.TitleID()]; !seen {
+					seenCandidates[candidate.TitleID()] = struct{}{}
 					if position < len(folders) {
 						fromFolders = append(fromFolders, candidate)
 					} else {
@@ -530,10 +554,10 @@ func filenameDisagrees(
 		return true
 	}
 	if exact, automatic := automaticCandidate(own, found); automatic {
-		return exact.ID != selected.ID
+		return exact.TitleID() != selected.TitleID()
 	}
 	return len(found) > 0 && !slices.ContainsFunc(found, func(candidate media.Candidate) bool {
-		return candidate.ID == selected.ID
+		return candidate.TitleID() == selected.TitleID()
 	})
 }
 
@@ -580,8 +604,14 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 			setUnnumberedSpecial(&file)
 			return file
 		}
+		// The provider of the match, which may not be the selected one.
+		provider, err := matcher.tvProvider(candidate.Provider)
+		if err != nil {
+			setError(&file, err)
+			return file
+		}
 		if file.Parsed.ShowEpisode > 0 {
-			season, episodeNumber, err := matcher.canonicalEpisode(ctx, candidate.ID, file.Parsed.ShowEpisode, options.Language)
+			season, episodeNumber, err := canonicalEpisode(ctx, provider, candidate.ID, file.Parsed.ShowEpisode, options.Language)
 			if err != nil {
 				setError(&file, err)
 				return file
@@ -591,7 +621,7 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 			candidate.Season = season
 			candidate.Episode = episodeNumber
 		}
-		episodes, err := matcher.client.SeasonEpisodes(ctx, candidate.ID, candidate.Season, options.Language)
+		episodes, err := provider.SeasonEpisodes(ctx, candidate.ID, candidate.Season, options.Language)
 		if err != nil {
 			setError(&file, err)
 			return file
@@ -602,11 +632,11 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 		}
 		var titles, originalTitles, overviews []string
 		for position, number := range numbers {
-			index := slices.IndexFunc(episodes, func(episode tmdb.Episode) bool {
+			index := slices.IndexFunc(episodes, func(episode tv.Episode) bool {
 				return number > 0 && episode.EpisodeNumber == number
 			})
 			if index < 0 {
-				setError(&file, fmt.Errorf("TMDB season %d has no episode %d", candidate.Season, number))
+				setError(&file, fmt.Errorf("%s season %d has no episode %d", candidate.Provider.Label(), candidate.Season, number))
 				return file
 			}
 			episode := episodes[index]
@@ -615,7 +645,8 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 				title = fmt.Sprintf("Episode %02d", number)
 			}
 			originalTitle := episode.OriginalName
-			if options.WriteEmbeddedMetadata && originalTitle == "" && candidate.OriginalLanguage != "" {
+			if options.WriteEmbeddedMetadata && candidate.Provider == media.ProviderTMDB &&
+				originalTitle == "" && candidate.OriginalLanguage != "" {
 				original, err := matcher.client.EpisodeDetails(
 					ctx, candidate.ID, candidate.Season, number, candidate.OriginalLanguage,
 				)
@@ -628,7 +659,9 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 				originalTitles = append(originalTitles, originalTitle)
 			}
 			if position == 0 {
-				candidate.EpisodeTMDBID = episode.ID
+				if candidate.Provider == media.ProviderTMDB {
+					candidate.EpisodeTMDBID = episode.ID
+				}
 				candidate.AirDate = episode.AirDate
 			}
 			if episode.Overview != "" {
@@ -646,7 +679,7 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 			candidate.OriginalEpisodeTitle = strings.Join(originalTitles, " + ")
 		}
 		if options.WriteEmbeddedMetadata {
-			enrichEpisodeEmbedded(ctx, matcher.client, &candidate, options)
+			enrichEpisodeEmbedded(ctx, provider, matcher.client, &candidate, options)
 		}
 	}
 	if candidate.Kind == media.Movie && options.WriteEmbeddedMetadata {
@@ -683,12 +716,13 @@ func (matcher *Matcher) Resolve(ctx context.Context, file media.File, candidate 
 	return file
 }
 
-func (matcher *Matcher) canonicalEpisode(
+func canonicalEpisode(
 	ctx context.Context,
+	provider TVProvider,
 	seriesID, showEpisode int,
 	language string,
 ) (int, int, error) {
-	seasons, err := matcher.client.ShowSeasons(ctx, seriesID, language)
+	seasons, err := provider.ShowSeasons(ctx, seriesID, language)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -696,6 +730,7 @@ func (matcher *Matcher) canonicalEpisode(
 		return seasons[left].SeasonNumber < seasons[right].SeasonNumber
 	})
 
+	label := provider.Provider().Label()
 	remaining := showEpisode
 	seen := make(map[int]struct{}, len(seasons))
 	for _, season := range seasons {
@@ -703,18 +738,18 @@ func (matcher *Matcher) canonicalEpisode(
 			continue
 		}
 		if _, duplicate := seen[season.SeasonNumber]; duplicate {
-			return 0, 0, fmt.Errorf("TMDB returned duplicate season %d", season.SeasonNumber)
+			return 0, 0, fmt.Errorf("%s returned duplicate season %d", label, season.SeasonNumber)
 		}
 		seen[season.SeasonNumber] = struct{}{}
 
-		episodes, err := matcher.client.SeasonEpisodes(ctx, seriesID, season.SeasonNumber, language)
+		episodes, err := provider.SeasonEpisodes(ctx, seriesID, season.SeasonNumber, language)
 		if err != nil {
 			return 0, 0, err
 		}
 		if season.EpisodeCount > 0 && len(episodes) != season.EpisodeCount {
 			return 0, 0, fmt.Errorf(
-				"TMDB season %d returned %d of %d episodes; cannot map show-wide episode %d",
-				season.SeasonNumber, len(episodes), season.EpisodeCount, showEpisode,
+				"%s season %d returned %d of %d episodes; cannot map show-wide episode %d",
+				label, season.SeasonNumber, len(episodes), season.EpisodeCount, showEpisode,
 			)
 		}
 		sort.Slice(episodes, func(left, right int) bool {
@@ -723,13 +758,13 @@ func (matcher *Matcher) canonicalEpisode(
 		if remaining <= len(episodes) {
 			episode := episodes[remaining-1]
 			if episode.EpisodeNumber <= 0 {
-				return 0, 0, fmt.Errorf("TMDB season %d has an invalid episode sequence", season.SeasonNumber)
+				return 0, 0, fmt.Errorf("%s season %d has an invalid episode sequence", label, season.SeasonNumber)
 			}
 			return season.SeasonNumber, episode.EpisodeNumber, nil
 		}
 		remaining -= len(episodes)
 	}
-	return 0, 0, fmt.Errorf("TMDB series has no show-wide episode %d", showEpisode)
+	return 0, 0, fmt.Errorf("%s series has no show-wide episode %d", label, showEpisode)
 }
 
 func enrichMovieEmbedded(ctx context.Context, client *tmdb.Client, candidate *media.Candidate, options settings.Settings) {
@@ -802,11 +837,21 @@ func movieReleaseDateRank(releaseType int) int {
 	}
 }
 
-func enrichEpisodeEmbedded(ctx context.Context, client *tmdb.Client, candidate *media.Candidate, options settings.Settings) {
-	country := localeCountry(options.Language)
-	if show, err := client.ShowDetails(ctx, candidate.ID, options.Language); err == nil {
+func enrichEpisodeEmbedded(
+	ctx context.Context,
+	provider TVProvider,
+	client *tmdb.Client,
+	candidate *media.Candidate,
+	options settings.Settings,
+) {
+	if show, err := provider.ShowDetails(ctx, candidate.ID, options.Language); err == nil {
 		candidate.Genre = joinGenreNames(show.Genres)
 	}
+	// Ratings and credits only come from TMDB, which needs an ID of its own.
+	if candidate.Provider != media.ProviderTMDB {
+		return
+	}
+	country := localeCountry(options.Language)
 	if rating, err := client.ShowContentRatings(ctx, candidate.ID, country); err == nil {
 		candidate.LawRating = rating
 	}
@@ -916,12 +961,17 @@ func candidateMatches(parsed media.Parsed, candidate media.Candidate) bool {
 	if query == "" {
 		return false
 	}
-	titleMatches := normalize(candidate.Title) == query || normalize(candidate.OriginalTitle) == query
+	titleMatches := normalize(candidate.Title) == query || normalize(candidate.OriginalTitle) == query ||
+		slices.ContainsFunc(candidate.Aliases, func(alias string) bool { return normalize(alias) == query })
+	return titleMatches && yearMatches(parsed, candidate)
+}
+
+func yearMatches(parsed media.Parsed, candidate media.Candidate) bool {
 	year := candidate.Year
 	if parsed.Kind == media.Episode {
 		year = candidate.SeriesYear
 	}
-	return titleMatches && (parsed.Year == 0 || year == parsed.Year)
+	return parsed.Year == 0 || year == parsed.Year
 }
 
 func normalize(value string) string {

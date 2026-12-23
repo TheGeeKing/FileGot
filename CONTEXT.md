@@ -4,6 +4,18 @@ FileGot matches local media files to authoritative metadata and proposes safe na
 
 ## Language
 
+**TV provider**:
+The metadata source, TMDB or TVmaze, that series and episodes are explicitly selected from. Movies always come from TMDB. FileGot never falls back from one provider to another or merges their results.
+_Avoid_: Backend, data source
+
+**Provider ID**:
+The number a metadata provider gives a title. It identifies a title only together with that provider: equal numbers from two providers are unrelated.
+_Avoid_: TMDB ID (for a match of another provider)
+
+**ID link**:
+The lookup that finds a show at the selected TV provider from another database's ID in a file's path, through the IMDb or TheTVDB ID both know. It is the only use of one provider's ID with another. A failed link leads to a title search at the selected provider.
+_Avoid_: Fallback, ID translation
+
 **Expected episode**:
 An episode imported from a metadata provider with a proposed name but not yet associated with a local video file. It exists only in the current FileGot session.
 _Avoid_: Placeholder file, imported file
@@ -32,8 +44,16 @@ _Avoid_: Absolute output order
 The folder, configured separately for movies and for TV, that holds organized media of that type.
 
 **Organize**:
-Moving matched files into their library root's fixed folder layout. Rename never moves a file out of its directory.
+Moving matched files into their library root, in the fixed folder layout or that of a media center helper. Rename never moves a file out of its directory.
 _Avoid_: Move mode, sort
+
+**Settings profile**:
+A named copy of every setting except credentials. Exactly one is active. Credentials and rename history are shared by all of them.
+_Avoid_: Naming preset (only the naming settings), account
+
+**Media center helper**:
+A naming value, such as `{plex}` or `{plex.id}`, that gives a file the name a media server expects, and gives Organize the folders to match.
+_Avoid_: Media server preset, path template
 
 **Technical binding**:
 A naming value derived from the structure or encoded streams of a local media file rather than from an external title provider.

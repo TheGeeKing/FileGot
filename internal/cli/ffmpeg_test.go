@@ -216,6 +216,30 @@ func TestLostDateIsSetAgain(t *testing.T) {
 }
 
 // Undo can only give back dates that the history knows.
+func TestDateSetDespiteAMetadataFailureCountsAsAChange(t *testing.T) {
+	f := newFixture(t)
+	f.preferences["behavior.set_file_dates"] = true
+	f.succeed("rename", "--apply", f.file("Dune.2021.mkv"))
+	named := filepath.Join(f.media, "Dune (2021).mkv")
+	if err := os.Chtimes(named, time.Time{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir()) // nothing can write the metadata
+	f.preferences = map[string]any{
+		"tmdb.token": savedToken, "behavior.set_file_dates": true, "behavior.write_embedded_metadata": true,
+	}
+	if code := f.run("rename", "--apply", "--json", named); code != 1 {
+		t.Fatalf("exit code = %d", code)
+	}
+	info, err := os.Stat(named)
+	if want := time.Date(2021, 9, 15, 12, 0, 0, 0, time.Local); err != nil || !info.ModTime().Equal(want) {
+		t.Fatalf("modified %v, want %v", info.ModTime(), want)
+	}
+	if result := f.report(); !result.Applied || !strings.Contains(result.Files[0].Message, "metadata was not written") {
+		t.Fatalf("report = %+v", result)
+	}
+}
+
 func TestFileThatWasNeverDatedKeepsItsDate(t *testing.T) {
 	f := newFixture(t)
 	f.preferences["behavior.set_file_dates"] = true

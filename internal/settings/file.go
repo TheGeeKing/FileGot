@@ -46,52 +46,16 @@ func HistoryPath() (string, error) {
 // OpenFile reads a preferences file written by Fyne. A missing one holds the
 // defaults. Changes to the returned store are never written.
 func OpenFile(path string) (*Store, error) {
-	values := make(filePreferences)
+	preferences := values{}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return NewStore(values), nil
+		return NewStore(preferences), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the settings: %w", err)
 	}
-	if err := json.Unmarshal(data, &values); err != nil {
+	if err := json.Unmarshal(data, &preferences); err != nil {
 		return nil, fmt.Errorf("read the settings in %s: %w", path, err)
 	}
-	return NewStore(values), nil
+	return NewStore(preferences), nil
 }
-
-// filePreferences are preferences held in memory. As in Fyne, a value of another
-// type counts as missing.
-type filePreferences map[string]any
-
-func (values filePreferences) String(key string) string {
-	return values.StringWithFallback(key, "")
-}
-
-func (values filePreferences) StringWithFallback(key, fallback string) string {
-	if value, ok := values[key].(string); ok {
-		return value
-	}
-	return fallback
-}
-
-func (values filePreferences) BoolWithFallback(key string, fallback bool) bool {
-	if value, ok := values[key].(bool); ok {
-		return value
-	}
-	return fallback
-}
-
-func (values filePreferences) Int(key string) int {
-	switch value := values[key].(type) {
-	case int:
-		return value
-	case float64: // from JSON
-		return int(value)
-	}
-	return 0
-}
-
-func (values filePreferences) SetString(key, value string)    { values[key] = value }
-func (values filePreferences) SetBool(key string, value bool) { values[key] = value }
-func (values filePreferences) SetInt(key string, value int)   { values[key] = value }

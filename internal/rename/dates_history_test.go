@@ -144,3 +144,26 @@ func TestLostDatesFollowTheFileThatHasTheName(t *testing.T) {
 	writeFile(t, b, "another file")
 	lost()
 }
+
+func TestLostDatesAreKnownAgainAfterAnUndo(t *testing.T) {
+	root := t.TempDir()
+	manager := NewManager(filepath.Join(t.TempDir(), "history.json"))
+	date := time.Date(2020, 1, 2, 12, 0, 0, 0, time.UTC)
+	a, b, c := filepath.Join(root, "a.mkv"), filepath.Join(root, "b.mkv"), filepath.Join(root, "c.mkv")
+	writeFile(t, a, "a")
+	for _, operation := range []Operation{{From: a, To: b, Date: date}, {From: b, To: c}} {
+		if err := manager.Apply([]Operation{operation}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batches, err := manager.History()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Revert(batches[0].ID, []int{0}); err != nil {
+		t.Fatal(err)
+	}
+	if lost, err := manager.LostDates([]string{b}); err != nil || !slices.Equal(lost, []string{b}) {
+		t.Fatalf("LostDates() = %v, %v; want the date from the first batch", lost, err)
+	}
+}
