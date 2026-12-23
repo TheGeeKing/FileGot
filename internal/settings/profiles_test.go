@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func newProfiles(t *testing.T) (*Profiles, *Store, Settings) {
 	if err := store.Save(value); err != nil {
 		t.Fatal(err)
 	}
-	return OpenProfiles(store, filepath.Join(t.TempDir(), "FileGot", "profiles.json")), store, value
+	return OpenProfiles(store, filepath.Join(t.TempDir(), "FileGot", "profiles.json"), ""), store, value
 }
 
 func newPreferences(t *testing.T) fyne.Preferences {
@@ -123,7 +124,7 @@ func TestSwitchingKeepsTheSettingsOfEachProfile(t *testing.T) {
 	}
 
 	// Another start of the program, or the command line, sees the same state.
-	reopened := OpenProfiles(NewStore(store.preferences), profiles.path)
+	reopened := OpenProfiles(NewStore(store.preferences), profiles.path, "")
 	if reopened.ActiveID() != first || profileNames(t, reopened) != "Default,Laptop" {
 		t.Fatalf("reopened: active %q, %#v", reopened.ActiveID(), mustList(t, reopened))
 	}
@@ -199,10 +200,10 @@ func TestInterruptedSwitchLosesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	interrupted := OpenProfiles(NewStore(failingPreferences{store.preferences}), profiles.path)
+	interrupted := OpenProfiles(NewStore(failingPreferences{store.preferences}), profiles.path, "")
 	_ = interrupted.Switch(laptop.ID)
 
-	reopened := OpenProfiles(store, profiles.path)
+	reopened := OpenProfiles(store, profiles.path, "")
 	if reopened.ActiveID() != first || store.Load() != home {
 		t.Fatalf("active %q, settings %#v", reopened.ActiveID(), store.Load())
 	}
@@ -217,7 +218,7 @@ func TestLostPreferencesAreRestoredFromTheActiveProfile(t *testing.T) {
 
 	// Fyne does not replace its preferences file atomically.
 	store := NewStore(newPreferences(t))
-	reopened := OpenProfiles(store, profiles.path)
+	reopened := OpenProfiles(store, profiles.path, "")
 	home.TMDBToken = "" // it is only in the preferences
 	if got := store.Load(); got != home || profileNames(t, reopened) != "Default,Laptop" {
 		t.Fatalf("restored %#v, want %#v", got, home)
@@ -233,7 +234,7 @@ func TestSettingsWithoutAProfileRecordAreNotOverwritten(t *testing.T) {
 	if err := store.Save(home); err != nil {
 		t.Fatal(err)
 	}
-	OpenProfiles(store, profiles.path)
+	OpenProfiles(store, profiles.path, "")
 	if got := store.Load(); got != home {
 		t.Fatalf("newer settings were replaced: %#v", got)
 	}
@@ -250,7 +251,7 @@ func TestUnreadableProfileFileIsLeftAlone(t *testing.T) {
 			if err := os.WriteFile(profiles.path, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			profiles = OpenProfiles(store, profiles.path)
+			profiles = OpenProfiles(store, profiles.path, "")
 			if _, err := profiles.List(); err == nil {
 				t.Fatal("List() reported no error")
 			}
@@ -284,3 +285,42 @@ func TestMissingProfileFileKeepsTheActiveSettings(t *testing.T) {
 		t.Fatalf("List() = %#v", list)
 	}
 }
+
+// Fyne empties its preferences file before writing it, so a second window that
+// starts in between sees no settings.
+func TestPreferencesBeingWrittenAreNotRestored(t *testing.T) {
+	profiles, _, home := newProfiles(t)
+	mustCreate(t, profiles, "Laptop")
+	home.MoviePattern = "{title} newer"
+	complete, err := json.Marshal(captureSettings(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "preferences.json")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	written := make(chan error, 1)
+	go func() {
+		time.Sleep(3 * preferencesRetryDelay)
+		written <- os.WriteFile(file, complete, 0o600)
+	}()
+	store := NewStore(newPreferences(t))
+	OpenProfiles(store, profiles.path, file)
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Load(); got != Defaults() {
+		t.Fatalf("an old copy replaced the settings being written: %#v", got)
+	}
+
+	// A file that stays empty is lost.
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	OpenProfiles(store, profiles.path, file)
+	if got := store.Load(); got.MoviePattern != "{title} home {year}" {
+		t.Fatalf("lost settings were not restored: %#v", got)
+	}
+}
+

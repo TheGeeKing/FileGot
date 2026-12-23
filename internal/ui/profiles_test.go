@@ -36,7 +36,7 @@ func newProfileTest(t *testing.T) *profileTest {
 	t.Helper()
 	application := newTestApplication(t)
 	path := filepath.Join(t.TempDir(), "profiles.json")
-	profiles := settings.OpenProfiles(application.settings, path)
+	profiles := settings.OpenProfiles(application.settings, path, "")
 	application.UseProfiles(profiles)
 	return &profileTest{T: t, application: application, profiles: profiles, path: path}
 }

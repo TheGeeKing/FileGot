@@ -115,7 +115,7 @@ func TestImportRestoresAProfileOnAnotherMachine(t *testing.T) {
 
 	fresh := func() (*Profiles, *Store) {
 		store := NewStore(newPreferences(t))
-		return OpenProfiles(store, filepath.Join(t.TempDir(), "profiles.json")), store
+		return OpenProfiles(store, filepath.Join(t.TempDir(), "profiles.json"), ""), store
 	}
 
 	target, targetStore := fresh()

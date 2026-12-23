@@ -11,8 +11,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"fyne.io/fyne/v2"
 )
 
 const (
@@ -61,20 +64,48 @@ type storedProfile struct {
 	Settings rawValues `json:"settings"`
 }
 
+// Fyne empties the preferences file before writing it. A file that is still
+// unusable after these attempts is lost.
+const (
+	preferencesRetries    = 20
+	preferencesRetryDelay = 50 * time.Millisecond
+)
+
 // OpenProfiles returns the profiles stored at path, whose active one is in
 // store. If the preferences were lost, it restores them from the active
-// profile. Errors are left to the first action on the profiles: the active
+// profile. preferencesFile is where they are kept: another window may be writing
+// it, and then Fyne loads it again by itself. Errors are left to the first action on the profiles: the active
 // settings do not depend on the file.
-func OpenProfiles(store *Store, path string) *Profiles {
+func OpenProfiles(store *Store, path, preferencesFile string) *Profiles {
 	profiles := &Profiles{store: store, path: path}
-	if store.preferences.String(activeProfileKey) == "" && reflect.DeepEqual(store.Load(), Defaults()) {
+	if hasNoSettings(store.preferences) {
 		if stored, err := profiles.read(); err == nil {
-			if index := stored.index(stored.Active); index >= 0 {
+			if index := stored.index(stored.Active); index >= 0 && preferencesLost(preferencesFile) {
 				_ = profiles.activate(stored.Profiles[index])
 			}
 		}
 	}
 	return profiles
+}
+
+func hasNoSettings(preferences fyne.Preferences) bool {
+	return preferences.String(activeProfileKey) == "" &&
+		reflect.DeepEqual(NewStore(preferences).Load(), Defaults())
+}
+
+func preferencesLost(file string) bool {
+	for range preferencesRetries {
+		data, err := os.ReadFile(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		var content values
+		if err == nil && json.Unmarshal(data, &content) == nil {
+			return hasNoSettings(content)
+		}
+		time.Sleep(preferencesRetryDelay)
+	}
+	return true
 }
 
 // ActiveID identifies the profile whose settings are in use.
