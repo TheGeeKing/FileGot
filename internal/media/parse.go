@@ -22,7 +22,7 @@ var (
 	bracketPattern       = regexp.MustCompile(`[\[\{][^\]\}]*[\]\}]`)
 	emptyParenPattern    = regexp.MustCompile(`\(\s*\)`)
 	idContainerPattern   = regexp.MustCompile(`\[[^\]]+\]|\{[^}]+\}|\([^)]*\)`)
-	idMarkerPattern      = regexp.MustCompile(`(?i)^(?:(tmdb|tvdb)(?:id)?[-=]([1-9]\d*)|(?:imdb-)?(tt\d+))$`)
+	idMarkerPattern      = regexp.MustCompile(`(?i)^(?:(tmdb|tvdb)(?:id)?[-=]([1-9]\d*)|(?:imdb(?:id)?[-=])?(tt\d+))$`)
 	spacePattern         = regexp.MustCompile(`\s+`)
 )
 
