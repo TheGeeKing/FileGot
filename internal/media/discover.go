@@ -17,7 +17,8 @@ var videoExtensions = map[string]struct{}{
 type DiscoverOptions struct {
 	Recursive    bool
 	IgnoreHidden bool
-	// OnSkip, when set, is called once for each subfolder that cannot be read.
+	// OnSkip, when set, is called once for each subfolder that cannot be fully
+	// read. The files that could be listed in it are still returned.
 	OnSkip func(folder string, err error)
 }
 

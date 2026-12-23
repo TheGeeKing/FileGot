@@ -870,7 +870,7 @@ func (application *Application) addPathsNow(paths []string) {
 	}
 	status := fmt.Sprintf("Added %d video file(s)", added)
 	if len(skipped) > 0 {
-		status += fmt.Sprintf("; skipped %d unreadable subfolder(s)", len(skipped))
+		status += fmt.Sprintf("; %d subfolder(s) could not be fully read", len(skipped))
 		// Automatic matching replaces the status, so a dialog reports them too.
 		dialog.ShowError(skippedError(skipped, skipErr), application.window)
 	}
@@ -891,11 +891,11 @@ func (application *Application) addPathsNow(paths []string) {
 // first few of several.
 func skippedError(folders []string, err error) error {
 	if len(folders) == 1 {
-		return fmt.Errorf("skipped an unreadable subfolder: %w", err)
+		return fmt.Errorf("a subfolder could not be fully read: %w", err)
 	}
 	const limit = 5
 	named := folders[:min(limit, len(folders))]
-	message := fmt.Sprintf("skipped %d unreadable subfolders:\n%s", len(folders), strings.Join(named, "\n"))
+	message := fmt.Sprintf("%d subfolders could not be fully read:\n%s", len(folders), strings.Join(named, "\n"))
 	if more := len(folders) - len(named); more > 0 {
 		message += fmt.Sprintf("\nand %d more", more)
 	}

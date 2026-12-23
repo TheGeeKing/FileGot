@@ -23,16 +23,16 @@ func TestAddingAFolderReportsSkippedSubfolders(t *testing.T) {
 		status, dialog string
 	}{
 		{"none", nil, "Added 1 video file(s).", ""},
-		{"one", folders[:1], "Added 1 video file(s); skipped 1 unreadable subfolder(s).", folders[0]},
+		{"one", folders[:1], "Added 1 video file(s); 1 subfolder(s) could not be fully read.", "subfolder could not be fully read: open " + folders[0]},
 		{
 			"five", folders[:5],
-			"Added 1 video file(s); skipped 5 unreadable subfolder(s).",
-			"5 unreadable subfolders:\n" + strings.Join(folders[:5], "\n"),
+			"Added 1 video file(s); 5 subfolder(s) could not be fully read.",
+			"5 subfolders could not be fully read:\n" + strings.Join(folders[:5], "\n"),
 		},
 		{
 			"more than five", folders,
-			"Added 1 video file(s); skipped 7 unreadable subfolder(s).",
-			"7 unreadable subfolders:\n" + strings.Join(folders[:5], "\n") + "\nand 2 more",
+			"Added 1 video file(s); 7 subfolder(s) could not be fully read.",
+			"7 subfolders could not be fully read:\n" + strings.Join(folders[:5], "\n") + "\nand 2 more",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
