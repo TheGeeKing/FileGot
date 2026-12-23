@@ -136,7 +136,7 @@ func bindings(metadata Metadata) map[string]string {
 	set("aco", audioCodecProfile(audio))
 	set("width", digits(video["Width"]))
 	set("height", digits(video["Height"]))
-	lines := resolutionClass(result["width"], result["height"])
+	lines := resolutionClass(video)
 	if result["width"] != "" && result["height"] != "" {
 		result["resolution"] = result["width"] + "x" + result["height"]
 		if lines > 0 {
@@ -357,13 +357,17 @@ func audioChannelFormat(audio map[string]string) string {
 // width or the height of a standard is enough, with 5% of slack for bars cropped
 // on both axes and for padding. Heights that fit no standard are kept as is, as
 // are cropped DVD sizes such as 720x304, which could come from 480p or 576p.
-func resolutionClass(width, height string) int {
-	long, _ := strconv.Atoi(width)
-	short, _ := strconv.Atoi(height)
+func resolutionClass(video map[string]string) int {
+	long, _ := strconv.Atoi(digits(video["Width"]))
+	short, _ := strconv.Atoi(digits(video["Height"]))
 	if short == 0 {
 		return 0
 	}
-	if long > 0 && short > long { // Portrait video is classified by its short side.
+	// Portrait video is classified by its short side. Broadcast and disc formats
+	// can store a landscape picture taller than wide, as in 544x576 shown at 16:9.
+	ratio, err := strconv.ParseFloat(video["DisplayAspectRatio"], 64)
+	landscape := err == nil && ratio >= 1
+	if long > 0 && short > long && !landscape {
 		long, short = short, long
 	}
 	for _, standard := range []struct{ width, height int }{

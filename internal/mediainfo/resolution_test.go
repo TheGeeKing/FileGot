@@ -1,18 +1,25 @@
 package mediainfo_test
 
 import (
-	"fmt"
+	"encoding/json"
 	"testing"
 
 	"github.com/TheGeeKing/FileGot/internal/mediainfo"
 )
 
-func videoBindings(t *testing.T, width, height, scanType string) map[string]string {
+func videoBindings(t *testing.T, fields map[string]string) map[string]string {
 	t.Helper()
-	metadata, err := mediainfo.DecodeString(fmt.Sprintf(
-		`{"media":{"track":[{"@type":"General"},{"@type":"Video","Width":%q,"Height":%q,"ScanType":%q}]}}`,
-		width, height, scanType,
-	))
+	video := map[string]string{"@type": "Video"}
+	for name, value := range fields {
+		video[name] = value
+	}
+	input, err := json.Marshal(map[string]any{"media": map[string]any{
+		"track": []map[string]string{{"@type": "General"}, video},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := mediainfo.DecodeBytes(input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +71,9 @@ func TestResolutionClassUsesWidthAndHeight(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := videoBindings(t, test.width, test.height, test.scanType)
+			got := videoBindings(t, map[string]string{
+				"Width": test.width, "Height": test.height, "ScanType": test.scanType,
+			})
 			for name, want := range map[string]string{"vf": test.vf, "vk": test.vk, "hd": test.hd} {
 				if got[name] != want {
 					t.Errorf("%s = %q, want %q", name, got[name], want)
@@ -75,12 +84,33 @@ func TestResolutionClassUsesWidthAndHeight(t *testing.T) {
 }
 
 func TestExactDimensionBindingsIgnoreResolutionClass(t *testing.T) {
-	got := videoBindings(t, "1920", "800", "Interlaced")
+	got := videoBindings(t, map[string]string{"Width": "1920", "Height": "800", "ScanType": "Interlaced"})
 	for name, want := range map[string]string{
 		"width": "1920", "height": "800", "resolution": "1920x800", "hpi": "800i",
 	} {
 		if got[name] != want {
 			t.Errorf("%s = %q, want %q", name, got[name], want)
 		}
+	}
+}
+
+func TestResolutionClassUsesDisplayAspectRatioForPortrait(t *testing.T) {
+	tests := []struct{ name, width, height, ratio, want string }{
+		{"PAL broadcast", "544", "576", "1.778", "576p"},
+		{"PAL SVCD", "480", "576", "1.333", "576p"},
+		{"NTSC half D1", "352", "480", "1.333", "480p"},
+		{"half-width HD broadcast", "960", "1080", "1.778", "1080p"},
+		{"portrait", "1080", "1920", "0.562", "1080p"},
+		{"portrait without ratio", "1080", "1920", "", "1080p"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := videoBindings(t, map[string]string{
+				"Width": test.width, "Height": test.height, "DisplayAspectRatio": test.ratio,
+			})
+			if got["vf"] != test.want {
+				t.Errorf("vf = %q, want %q", got["vf"], test.want)
+			}
+		})
 	}
 }
