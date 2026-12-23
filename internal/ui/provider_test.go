@@ -172,6 +172,29 @@ func TestReviewLooksUpAnIDOfTheChosenProvider(t *testing.T) {
 	}
 }
 
+// The earlier results stay on offer, so they keep the numbers they were found with.
+func TestReviewFailedSearchKeepsTheEpisodeOfEarlierResults(t *testing.T) {
+	application := newTVmazeApplication(t)
+	application.files = []media.File{{
+		Path: "Firefly.S01E01.mkv", Status: media.Review, Parsed: media.Parse("Firefly.S01E01.mkv"),
+		Candidates: []media.Candidate{{Provider: media.ProviderTVmaze, ID: 180, Kind: media.Episode, Title: "Firefly"}},
+	}}
+	application.selected, application.selectedRows = 0, map[int]bool{0: true}
+	application.reviewSelected()
+
+	test.Tap(overlayButton(t, application, "Search Again"))
+	reviewEntry(t, application, "Episode").SetText("2")
+	reviewEntry(t, application, "TVmaze ID").SetText("999")
+	test.Tap(overlayButton(t, application, "Search"))
+	application.tasks.Wait()
+	test.Tap(overlayButton(t, application, "Select"))
+	application.tasks.Wait()
+
+	if got := application.files[0]; got.Proposed != "Firefly - S01E01 - The Train Job.mkv" {
+		t.Errorf("reviewed file = %s %q (%s)", got.Status, got.Proposed, got.Message)
+	}
+}
+
 func TestReviewAppliesToFilesNamedByAnAliasOfTheChoice(t *testing.T) {
 	application := newTVmazeApplication(t)
 	application.files = []media.File{localFile("a", "Unknown S01E01.mkv"), localFile("a", "Lucciola S01E02.mkv")}

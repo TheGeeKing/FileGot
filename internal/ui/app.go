@@ -1834,10 +1834,10 @@ func (application *Application) reviewSelected() {
 			message.SetText(err.Error())
 			return
 		}
-		reviewed = file.Parsed
+		entered := file.Parsed
 		if parsed.Kind == media.Episode {
-			reviewed = parsed
-			reviewed.Query, reviewed.Year = file.Parsed.Query, file.Parsed.Year
+			entered = parsed
+			entered.Query, entered.Year = file.Parsed.Query, file.Parsed.Year
 		}
 		setEnabled(searchButton, false)
 		searchOptions := options
@@ -1868,7 +1868,8 @@ func (application *Application) reviewSelected() {
 					message.SetText("Search failed: " + err.Error())
 					return
 				}
-				candidates = reviewCandidates(found)
+				// A failed search keeps the earlier results and their numbers.
+				candidates, reviewed = reviewCandidates(found), entered
 				searched = nil // an ID names its show without a title
 				if id == 0 {
 					searched = []media.Parsed{parsed}
