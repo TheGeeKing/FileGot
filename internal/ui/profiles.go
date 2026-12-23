@@ -74,7 +74,7 @@ func (application *Application) profileChanged() bool {
 	return true
 }
 
-const matchAgainWarning = "This profile uses titles in another language or form. " +
+const matchAgainWarning = "This profile uses another TV provider, or titles in another language or form. " +
 	"FileGot will match the files again: choices made in Review and imported episodes will be lost."
 
 func (application *Application) openSettings(onProfiles bool) {
@@ -396,9 +396,10 @@ func (application *Application) switchBlocked() string {
 }
 
 // titlesDiffer reports whether matches made with one of the settings have the
-// wrong titles for the other. Any other setting only changes how they are named.
+// wrong provider or titles for the other. Any other setting only changes how they are named.
 func titlesDiffer(from, to settings.Settings) bool {
-	return from.Language != to.Language || from.PreferOriginalTitle != to.PreferOriginalTitle
+	return from.TVProvider != to.TVProvider || from.Language != to.Language ||
+		from.PreferOriginalTitle != to.PreferOriginalTitle
 }
 
 // hasMatch reports whether file has anything that resetMatches discards.

@@ -118,9 +118,9 @@ new profile starts as a copy of the saved settings and becomes active. Use
   share. The rename history, interrupted-rename recovery, and update checks are
   shared too.
 - Switching keeps your matches and imported episodes and renames them with the
-  new profile's patterns. If the profile has another language, or differs in
-  **Prefer original titles**, FileGot asks first and then matches the files
-  again; choices made in **Review** and imported episodes are lost.
+  new profile's patterns. If the profile has another TV provider or language, or
+  differs in **Prefer original titles**, FileGot asks first and then matches the
+  files again; choices made in **Review** and imported episodes are lost.
 - If another FileGot window switches the profile, this one updates its names, or
   offers to match again, before it renames, organizes, or writes metadata.
 - Switching is refused during an operation or while a dialog is open in the main

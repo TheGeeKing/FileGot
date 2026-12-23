@@ -176,9 +176,6 @@ func configuredSpecialsFolder(value string) string {
 }
 
 func (store *Store) Validate(value Settings) error {
-	if !value.TVProvider.Known() {
-		return fmt.Errorf("unsupported TV provider %q", value.TVProvider.Key())
-	}
 	// Without a token, TVmaze still matches series; only movies fail.
 	if value.TVProvider == media.ProviderTMDB && strings.TrimSpace(value.TMDBToken) == "" {
 		return fmt.Errorf("TMDB Read Access Token is required")
@@ -188,6 +185,9 @@ func (store *Store) Validate(value Settings) error {
 
 // validateValues checks everything but the credentials.
 func validateValues(value Settings) error {
+	if !value.TVProvider.Known() {
+		return fmt.Errorf("unsupported TV provider %q", value.TVProvider.Key())
+	}
 	if !languagePattern.MatchString(value.Language) {
 		return fmt.Errorf("language must be an IETF locale such as en-US")
 	}

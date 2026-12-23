@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/TheGeeKing/FileGot/internal/media"
 )
 
 func exportProfile(t *testing.T, profiles *Profiles, id string) string {
@@ -102,6 +104,7 @@ func TestImportRestoresAProfileOnAnotherMachine(t *testing.T) {
 	home.MovieLibrary = t.TempDir()
 	home.Language = "fr-FR"
 	home.IncludeAdult = true
+	home.TVProvider = media.ProviderTVmaze
 	home.NamingMode = NamingAdvanced
 	home.MovieTemplate = "{n} [{y}]"
 	home.WriteEmbeddedMetadata = true
@@ -299,6 +302,7 @@ func TestRefusedImportChangesNothing(t *testing.T) {
 		"inactive pattern":  {change(func(_, settings map[string]any) { settings["naming.advanced.movie"] = "{broken" }), "movie_template"},
 		"folder in pattern": {change(func(_, settings map[string]any) { settings["naming.movie"] = "../{title}" }), "movie_pattern"},
 		"bad language":      {change(func(_, settings map[string]any) { settings["tmdb.language"] = "english" }), "language"},
+		"unknown provider":  {change(func(_, settings map[string]any) { settings["tv.provider"] = "other" }), "other"},
 		"duplicate":         {strings.Replace(valid, `"naming.mode"`, `"naming.movie": "{title}", "naming.mode"`, 1), "twice"},
 		"too large":         {valid + strings.Repeat(" ", maxProfileSize), "larger"},
 	} {

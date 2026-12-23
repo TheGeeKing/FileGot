@@ -61,7 +61,7 @@ func (t *profileTest) open() {
 func (t *profileTest) showTab(name string) {
 	t.Helper()
 	for _, object := range test.LaidOutObjects(t.window().Content()) {
-		if tabs, ok := object.(*container.AppTabs); ok && tabs.Items[0].Text == "TMDB" {
+		if tabs, ok := object.(*container.AppTabs); ok && tabs.Items[0].Text == "Providers" {
 			for _, item := range tabs.Items {
 				if item.Text == name {
 					tabs.Select(item)
@@ -308,6 +308,29 @@ func TestSwitchingToOtherTitlesAsksAndMatchesAgain(t *testing.T) {
 	test.wantProposed("Heat Français (1986).mkv")
 }
 
+func TestSwitchingToAnotherTVProviderMatchesAgain(t *testing.T) {
+	test := newProfileTest(t)
+	useTVmazeFixture(t, test.application)
+	test.application.files = []media.File{{
+		Path: "Firefly.S01E02.mkv", Parsed: media.Parse("Firefly.S01E02.mkv"), Status: media.Ready,
+		Candidate: media.Candidate{ID: 1437, Kind: media.Episode, Title: "Firefly", Season: 1, Episode: 2, EpisodeTitle: "The Train Job"},
+	}}
+	test.createWith("TVmaze", func(options *settings.Settings) { options.TVProvider = media.ProviderTVmaze })
+
+	test.open()
+	test.selectProfile("TVmaze")
+	test.tap("Switch")
+	if !shows(test.dialog(), "TV provider") {
+		t.Fatal("the prompt does not mention the TV provider")
+	}
+	test.accept()
+	test.application.tasks.Wait()
+	test.wantProposed("Firefly - S01E02 - Bushwhacked.mkv")
+	if got := test.application.files[0].Candidate.Provider; got != media.ProviderTVmaze {
+		t.Fatalf("provider = %q", got.Label())
+	}
+}
+
 func TestMatchingAgainWaitsForPendingRecovery(t *testing.T) {
 	for _, recover := range []bool{true, false} {
 		t.Run(fmt.Sprintf("recover %t", recover), func(t *testing.T) {
@@ -423,13 +446,15 @@ func TestSwitchingComparesWithTheProfileOfTheFiles(t *testing.T) {
 	test.wantProposed("Heat Français (1986).mkv")
 }
 
-func TestTitlesDependOnLanguageAndOriginalTitles(t *testing.T) {
+func TestTitlesDependOnProviderLanguageAndOriginalTitles(t *testing.T) {
 	options := settings.Defaults()
-	naming, language, original := options, options, options
+	naming, language, original, provider := options, options, options, options
 	naming.MoviePattern, naming.AutoMatch, naming.TMDBToken = "{title}", false, "other"
 	language.Language = "fr-FR"
 	original.PreferOriginalTitle = true
-	if titlesDiffer(options, naming) || !titlesDiffer(options, language) || !titlesDiffer(options, original) {
+	provider.TVProvider = media.ProviderTVmaze
+	if titlesDiffer(options, naming) || !titlesDiffer(options, language) || !titlesDiffer(options, original) ||
+		!titlesDiffer(options, provider) {
 		t.Fatal("wrong settings decide whether matches are kept")
 	}
 }

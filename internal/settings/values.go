@@ -54,6 +54,7 @@ var profileKeys = map[string]bool{
 	"tmdb.include_adult":                        true,
 	"tmdb.language":                             true,
 	"tmdb.prefer_original_title":                true,
+	"tv.provider":                               true,
 	"update.check_on_startup":                   true,
 }
 
