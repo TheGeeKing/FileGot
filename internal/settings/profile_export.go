@@ -100,7 +100,10 @@ func ReadProfile(reader io.Reader) (ImportedProfile, error) {
 	if name, err = (profileFile{}).checkName(name, ""); err != nil {
 		return ImportedProfile{}, err
 	}
-	value, notes := adaptLibraries(NewStore(captured).Load())
+	loaded := NewStore(captured).Load()
+	// Load replaces an unknown name, which has to be refused here.
+	loaded.SpecialsFolder = captured.String("library.specials_folder")
+	value, notes := adaptLibraries(loaded)
 	if err := validateProfile(value); err != nil {
 		return ImportedProfile{}, err
 	}
@@ -110,6 +113,11 @@ func ReadProfile(reader io.Reader) (ImportedProfile, error) {
 // Import adds a profile without switching to it. The notes tell what is
 // different on this machine.
 func (profiles *Profiles) Import(imported ImportedProfile, keepProgram bool) (Profile, []string, error) {
+	release, err := profiles.lock()
+	if err != nil {
+		return Profile{}, nil, err
+	}
+	defer release()
 	stored, err := profiles.load()
 	if err != nil {
 		return Profile{}, nil, err
@@ -258,9 +266,20 @@ func findProgram(configured string) string {
 	if configured == "" || !isCommand && !isLocalPath(configured) {
 		return ""
 	}
-	program, err := exec.LookPath(configured)
-	if err != nil || !isLocalPath(program) {
-		return ""
+	candidates := []string{configured}
+	if isCommand {
+		// exec.LookPath would also look in the folders of PATH on servers.
+		candidates = nil
+		for _, folder := range filepath.SplitList(os.Getenv("PATH")) {
+			if isLocalPath(folder) {
+				candidates = append(candidates, filepath.Join(folder, configured))
+			}
+		}
 	}
-	return program
+	for _, candidate := range candidates {
+		if program, err := exec.LookPath(candidate); err == nil && isLocalPath(program) {
+			return program
+		}
+	}
+	return ""
 }

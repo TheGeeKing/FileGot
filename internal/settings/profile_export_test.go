@@ -302,6 +302,7 @@ func TestRefusedImportChangesNothing(t *testing.T) {
 		"inactive pattern":  {change(func(_, settings map[string]any) { settings["naming.advanced.movie"] = "{broken" }), "movie_template"},
 		"folder in pattern": {change(func(_, settings map[string]any) { settings["naming.movie"] = "../{title}" }), "movie_pattern"},
 		"bad language":      {change(func(_, settings map[string]any) { settings["tmdb.language"] = "english" }), "language"},
+		"unknown specials":  {change(func(_, settings map[string]any) { settings["library.specials_folder"] = "Extras" }), "specials folder"},
 		"unknown provider":  {change(func(_, settings map[string]any) { settings["tv.provider"] = "other" }), "other"},
 		"duplicate":         {strings.Replace(valid, `"naming.mode"`, `"naming.movie": "{title}", "naming.mode"`, 1), "twice"},
 		"too large":         {valid + strings.Repeat(" ", maxProfileSize), "larger"},
@@ -322,5 +323,27 @@ func TestRefusedImportChangesNothing(t *testing.T) {
 				t.Fatalf("a refused import changed the profiles: %v", readErr)
 			}
 		})
+	}
+}
+
+// A program name is looked up before the user accepts it, so the search must not
+// contact the servers in PATH.
+func TestImportedProgramIsNotSearchedOnServers(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows has such paths")
+	}
+	shared, local := t.TempDir(), t.TempDir()
+	for _, folder := range []string{shared, local} {
+		if err := os.WriteFile(filepath.Join(folder, "MediaInfo.exe"), nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	share := `\\localhost\` + strings.Replace(shared, ":", "$", 1)
+	if _, err := os.Stat(share); err != nil {
+		t.Skipf("no administrative share: %v", err)
+	}
+	t.Setenv("PATH", share+string(os.PathListSeparator)+local)
+	if got, want := findProgram("MediaInfo.exe"), filepath.Join(local, "MediaInfo.exe"); got != want {
+		t.Fatalf("findProgram() = %q, want %q", got, want)
 	}
 }

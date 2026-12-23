@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,8 +138,8 @@ func TestProfileNames(t *testing.T) {
 	for _, name := range []string{"CON", `..\Office/1:*?`, "Médiathèque"} {
 		mustCreate(t, profiles, name)
 	}
-	if entries, err := os.ReadDir(filepath.Dir(profiles.path)); err != nil || len(entries) != 1 {
-		t.Fatalf("profile folder = %v, %v; want one file", entries, err)
+	if entries, err := os.ReadDir(filepath.Dir(profiles.path)); err != nil || len(entries) != 2 {
+		t.Fatalf("profile folder = %v, %v; want the profiles and their lock", entries, err)
 	}
 	for _, name := range []string{"", "  ", "laptop", "default", "a\nb", strings.Repeat("x", 65)} {
 		if _, err := profiles.Create(name); err == nil {
@@ -346,5 +347,31 @@ func TestSettingsOfANewerVersionAreKept(t *testing.T) {
 	}
 	if data, err = os.ReadFile(profiles.path); err != nil || strings.Count(string(data), `"naming.future": "kept"`) != 2 {
 		t.Fatalf("the newer setting was lost: %s, %v", data, err)
+	}
+}
+
+// Every FileGot window has its own Profiles for the same file.
+func TestProfilesCreatedAtTheSameTimeAreAllKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "FileGot", "profiles.json")
+	const windows = 8
+	errs := make(chan error, windows)
+	start := make(chan struct{})
+	for number := range windows {
+		profiles := OpenProfiles(NewStore(newPreferences(t)), path, "")
+		go func() {
+			<-start
+			_, err := profiles.Create(fmt.Sprintf("Window %d", number))
+			errs <- err
+		}()
+	}
+	close(start)
+	for range windows {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	list, err := OpenProfiles(NewStore(newPreferences(t)), path, "").List()
+	if err != nil || len(list) != windows+1 {
+		t.Fatalf("List() = %v, %v, want the first profile and %d more", list, err, windows)
 	}
 }

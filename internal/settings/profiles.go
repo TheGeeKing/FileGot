@@ -44,7 +44,8 @@ type Profile struct {
 // The active settings stay in the preferences, where Store reads them, so
 // existing installations need no migration. The profile file keeps the others,
 // with a copy of the active ones from the last change to any profile. The file
-// is read again for every action and replaced atomically.
+// is read again for every action and replaced atomically. A lock keeps changes
+// made in two windows at the same time from undoing each other.
 //
 // Credentials belong to no profile: they are only in the preferences, shared by
 // all profiles, and never in the profile file or an export.
@@ -150,6 +151,11 @@ func (profiles *Profiles) Settings(id string) (Settings, error) {
 // Create adds a profile that starts as a copy of the active settings. It does
 // not switch to it.
 func (profiles *Profiles) Create(name string) (Profile, error) {
+	release, err := profiles.lock()
+	if err != nil {
+		return Profile{}, err
+	}
+	defer release()
 	stored, err := profiles.load()
 	if err != nil {
 		return Profile{}, err
@@ -160,6 +166,7 @@ func (profiles *Profiles) Create(name string) (Profile, error) {
 	return profiles.add(stored, name, profiles.store.Load())
 }
 
+// add needs the lock under which stored was loaded.
 func (profiles *Profiles) add(stored profileFile, name string, value Settings) (Profile, error) {
 	profile := Profile{ID: rand.Text(), Name: name}
 	stored.Profiles = append(stored.Profiles, storedProfile{
@@ -173,6 +180,11 @@ func (profiles *Profiles) add(stored profileFile, name string, value Settings) (
 
 // Rename changes the name of a profile.
 func (profiles *Profiles) Rename(id, name string) error {
+	release, err := profiles.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
 	stored, err := profiles.load()
 	if err != nil {
 		return err
@@ -190,6 +202,11 @@ func (profiles *Profiles) Rename(id, name string) error {
 
 // Delete removes a profile that is not active.
 func (profiles *Profiles) Delete(id string) error {
+	release, err := profiles.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
 	stored, err := profiles.load()
 	if err != nil {
 		return err
@@ -207,6 +224,11 @@ func (profiles *Profiles) Delete(id string) error {
 
 // Switch makes a profile active. The settings it replaces are stored first.
 func (profiles *Profiles) Switch(id string) error {
+	release, err := profiles.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
 	stored, err := profiles.load()
 	if err != nil {
 		return err
@@ -289,6 +311,30 @@ func (stored profileFile) freeName(name string) string {
 		free = string(characters[:min(len(characters), maxProfileName-len(suffix))]) + suffix
 	}
 	return free
+}
+
+// Changes only take a moment, so another window is not waited for longer.
+const (
+	lockRetries    = 100
+	lockRetryDelay = 20 * time.Millisecond
+)
+
+// lock keeps other windows from changing the profiles between load and save.
+func (profiles *Profiles) lock() (release func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(profiles.path), 0o700); err != nil {
+		return nil, fmt.Errorf("lock profiles: %w", err)
+	}
+	for range lockRetries {
+		release, locked, err := tryLock(profiles.path + ".lock")
+		if err != nil {
+			return nil, fmt.Errorf("lock profiles: %w", err)
+		}
+		if locked {
+			return release, nil
+		}
+		time.Sleep(lockRetryDelay)
+	}
+	return nil, errors.New("another FileGot window is changing the profiles: try again")
 }
 
 // load returns the stored profiles with the active one up to date, even if the
