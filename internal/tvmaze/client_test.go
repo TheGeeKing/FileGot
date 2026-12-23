@@ -273,6 +273,37 @@ func TestLookupFollowsTheRedirectWithinTheRateLimit(t *testing.T) {
 	})
 }
 
+func TestTransientServerErrorsAreRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(*http.Request) (*http.Response, error) {
+				if calls++; calls < 3 {
+					return respond(503, "<html>Unavailable</html>", ""), nil
+				}
+				return respond(200, `{"id":1,"name":"Show"}`, ""), nil
+			})})
+		if show, err := client.ShowDetails(t.Context(), 1, ""); err != nil || show.Name != "Show" || calls != 3 {
+			t.Errorf("show = %#v, %v after %d calls", show, err, calls)
+		}
+	})
+}
+
+func TestMalformedJSONIsAnErrorWithoutARetry(t *testing.T) {
+	for _, body := range []string{`{"id":1,`, `<html>`, `{"id":"one"}`, ``} {
+		calls := 0
+		client := NewWithHTTPClient("https://tvmaze.test", &http.Client{Transport: roundTripper(
+			func(*http.Request) (*http.Response, error) {
+				calls++
+				return respond(200, body, ""), nil
+			})})
+		_, err := client.ShowDetails(t.Context(), 1, "")
+		if err == nil || !strings.Contains(err.Error(), "decode TVmaze response") || calls != 1 {
+			t.Errorf("body %q: error = %v after %d calls", body, err, calls)
+		}
+	}
+}
+
 func TestHangingServerFailsSoon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		calls := 0
